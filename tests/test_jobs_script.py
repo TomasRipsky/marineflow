@@ -52,6 +52,14 @@ class JobsScriptTest(unittest.TestCase):
         self.assertNotIn("gcs-connector", hot)
         self.assertIn("spark-sql-kafka", TEXT.split("common=", 1)[1].split("\n", 1)[0])
 
+    def test_start_refuses_a_job_whose_new_stream_is_running(self):
+        """Two processes on one checkpoint corrupt it; scripts/streams.sh has the mirror check."""
+        body = TEXT.split("start_job() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('grep -qx "$(stream_container_of "$job")"', body)
+        for job in re.search(r"ALL_JOBS=\(([^)]*)\)", TEXT).group(1).split():
+            stream = "bronze-positions" if job == "bronze" else job
+            self.assertIn(f"container_name: marineflow-stream-{stream}", COMPOSE)
+
     def test_the_readme_documents_every_command_and_job(self):
         doc = (ROOT / "scripts" / "README.md").read_text()
         for command in re.findall(r"^  (start|stop|status|logs)\)", TEXT, re.M):
