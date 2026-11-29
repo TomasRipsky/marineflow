@@ -39,7 +39,7 @@ select
     p.is_in_port_zone,
     p.distance_to_port_km,
 
-    p.speed_over_ground,
+    if('implausible_sog' in unnest(p.dq_flags), null, p.speed_over_ground) as speed_over_ground,
     p.course_over_ground,
     p.heading,
     p.navigational_status,
