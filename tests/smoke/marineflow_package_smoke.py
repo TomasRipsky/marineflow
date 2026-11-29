@@ -1,0 +1,126 @@
+"""Smoke test of the new package (processing/marineflow) on real Spark, no Kafka, no GCP.
+
+1. `run.py backfill silver_positions` through spark-submit, exactly as a container runs it, over a
+   local Bronze dataset written for the occasion (OUTPUT_ROOT/CHECKPOINT_ROOT point at a temp dir).
+2. The hot path (applyInPandasWithState with the real GroupState) over a synthetic `rate` stream:
+   four vessels ping every 60 s of event time and move 0.67 nm per ping (40 kn, over the 35 kn
+   limit and under the 60 kn jump threshold); every fifth ping has SOG 102.3. Expected:
+   IMPOSSIBLE_SPEED alerts only.
+
+Run from the repo root inside the project's Spark image (Python 3.8, the pinned pandas/pyarrow):
+
+    docker run --rm --entrypoint /bin/sh \
+      -e PYTHONPATH=/opt/spark/processing \
+      -v "$PWD/processing:/opt/spark/processing:ro" \
+      -v "$PWD/tests/smoke:/smoke:ro" \
+      marineflow-spark:3.5.0 \
+      -c "python3 /smoke/marineflow_package_smoke.py"
+
+or, without Docker, with Java and pyspark==3.5.0 installed: `python tests/smoke/marineflow_package_smoke.py`.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timedelta
+from pathlib import Path
+
+PROCESSING = Path(os.getenv("MARINEFLOW_PROCESSING", Path(__file__).resolve().parents[2] / "processing"))
+if not (PROCESSING / "marineflow").is_dir():
+    PROCESSING = Path("/opt/spark/processing")
+sys.path.insert(0, str(PROCESSING))
+
+from pyspark.sql import SparkSession  # noqa: E402
+from pyspark.sql import functions as F  # noqa: E402
+
+from marineflow import config  # noqa: E402
+from marineflow.io import gcs  # noqa: E402
+from marineflow.transforms.silver import positions as silver_positions  # noqa: E402
+
+RUN_SECONDS = 30
+
+
+def fail(message):
+    print("FAIL: " + message)
+    sys.exit(1)
+
+
+def spark_submit():
+    import pyspark
+    bundled = Path(pyspark.__file__).parent / "bin" / "spark-submit"
+    return str(bundled) if bundled.exists() else "/opt/spark/bin/spark-submit"
+
+
+def backfill_through_run_py(spark, root):
+    env = dict(os.environ, OUTPUT_ROOT=str(root / "out"), CHECKPOINT_ROOT=str(root / "cp"),
+               GCP_PROJECT_ID="smoke", PYTHONPATH=str(PROCESSING), SPARK_MASTER="local[1]",
+               PYSPARK_PYTHON=sys.executable)
+    cfg = config.load(env)
+    t0 = datetime(2026, 11, 1, 10, 0, 0)
+    rows = [{"MMSI": "224000001", "ShipName": "SHIP", "Latitude": 41.3, "Longitude": 2.1, "Sog": 10.0,
+             "TrueHeading": h, "NavigationalStatus": 0, "time_utc": t0 + timedelta(minutes=i),
+             "ingestion_timestamp": t0, "_batch_id": "b"} for i, h in enumerate((359, 1, 3))]
+    bronze = spark.createDataFrame(rows, silver_positions.bronze_schema())
+    gcs.append_parquet(bronze.withColumn("partition_date", F.to_date("time_utc")), cfg.paths.bronze_positions,
+                       ["partition_date"])
+
+    command = [spark_submit(), "--master", "local[1]", str(PROCESSING / "marineflow" / "run.py"),
+               "backfill", "silver_positions", "--date", "2026-11-01"]
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    if result.returncode != 0:
+        fail("run.py backfill exited {}:\n{}".format(result.returncode, result.stderr[-3000:]))
+    silver = spark.read.parquet(cfg.paths.silver_positions).orderBy("event_timestamp").collect()
+    changes = [r.heading_change_degrees for r in silver]
+    if changes != [None, 2.0, 2.0]:
+        fail("unexpected heading changes {}".format(changes))
+    print("OK: run.py backfill wrote {} Silver rows, heading 359 -> 1 is 2 degrees".format(len(silver)))
+
+
+def hot_path(spark):
+    from pyspark.sql.streaming.state import GroupStateTimeout
+
+    from marineflow.transforms.hot import alerts
+
+    ping = F.floor(F.col("value") / 4)
+    stream = (spark.readStream.format("rate").option("rowsPerSecond", 40).load().select(
+        (F.lit(224000000) + F.col("value") % 4).cast("string").alias("MMSI"),
+        (F.lit(10.0) + ping * (40.0 / 60 / 60)).alias("Latitude"),
+        F.lit(10.0).alias("Longitude"),
+        F.when(F.col("value") % 5 == 0, F.lit(102.3)).otherwise(F.lit(10.0)).alias("Sog"),
+        F.date_format(F.timestamp_seconds(F.lit(1790000000) + ping * 60), "yyyy-MM-dd'T'HH:mm:ssXXX").alias("time_utc"),
+    ))
+    raised = stream.groupBy("MMSI").applyInPandasWithState(
+        alerts.process_vessel, outputStructType=alerts.output_schema(), stateStructType=alerts.state_schema(),
+        outputMode="append", timeoutConf=GroupStateTimeout.ProcessingTimeTimeout)
+    query = (raised.writeStream.format("memory").queryName("alerts").outputMode("append")
+             .trigger(processingTime="3 seconds").start())
+    query.awaitTermination(RUN_SECONDS)
+    error = query.exception()
+    query.stop()
+    if error is not None:
+        fail("the hot path query crashed: {}".format(error))
+    counts = {r["alert_type"]: r["n"] for r in
+              spark.sql("SELECT alert_type, COUNT(*) AS n FROM alerts GROUP BY alert_type").collect()}
+    if set(counts) != {"IMPOSSIBLE_SPEED"}:
+        fail("expected only IMPOSSIBLE_SPEED, got {}".format(counts))
+    print("OK: hot path on real GroupState, alerts {}".format(counts))
+
+
+def main():
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    os.environ["PYTHONPATH"] = str(PROCESSING)  # the Python workers unpickle marineflow functions
+    spark = (SparkSession.builder.master("local[2]").appName("marineflow-smoke")
+             .config("spark.sql.shuffle.partitions", "2").config("spark.ui.enabled", "false")
+             .config("spark.sql.session.timeZone", "UTC").getOrCreate())
+    spark.sparkContext.setLogLevel("ERROR")
+    print("python {}".format(sys.version.split()[0]))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            backfill_through_run_py(spark, Path(tmp))
+        hot_path(spark)
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    main()
