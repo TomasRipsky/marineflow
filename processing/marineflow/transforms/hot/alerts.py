@@ -1,0 +1,157 @@
+"""Hot path: per-vessel early warnings on speed and silence (applyInPandasWithState callback).
+
+Each vessel keeps one reference ping in its state. A new ping is compared with it only when they
+are at least MIN_PING_INTERVAL_SECONDS apart; closer pings leave the reference in place, so a
+vessel that reports every few seconds is still measured over a meaningful interval. Displacements
+under MIN_JUMP_DISTANCE_M are GPS jitter (no speed). A calculated speed above POSITION_JUMP_KNOTS is
+a position jump, which is bad data: it raises nothing, and the new ping becomes the reference.
+
+Alerts: GPS_SPOOFING and IMPOSSIBLE_SPEED (calculated speed over the hot path limit, with or without
+an SOG change), SUDDEN_ACCELERATION (SOG change alone) and AIS_GAP (no ping for AIS_GAP_MINUTES,
+raised by the state timeout without waiting for the vessel to reappear).
+"""
+import math
+from collections import namedtuple
+
+from marineflow.reference import ais
+from marineflow.reference.detection import (AIS_GAP_MINUTES, HOT_MAX_SPEED_KNOTS,
+                                            HOT_SPOOFING_SPEED_CHANGE_KNOTS, MIN_JUMP_DISTANCE_M,
+                                            MIN_PING_INTERVAL_SECONDS, POSITION_JUMP_KNOTS,
+                                            SUDDEN_SPEED_CHANGE_KNOTS)
+
+EARTH_RADIUS_KM = 6371.0
+KM_PER_NM = 1.852
+GAP_TIMEOUT_MS = AIS_GAP_MINUTES * 60 * 1000
+
+OUTPUT_FIELDS = ("mmsi", "alert_type", "severity", "description", "latitude", "longitude", "detected_at")
+
+# Spark hands the state back as a plain tuple in state_schema() order.
+VesselState = namedtuple("VesselState", ["last_lat", "last_lon", "last_sog", "last_time_utc"])
+
+
+def source_schema():
+    from pyspark.sql.types import DoubleType, StringType, StructField, StructType
+
+    return StructType([
+        StructField("MMSI", StringType(), True),
+        StructField("Latitude", DoubleType(), True),
+        StructField("Longitude", DoubleType(), True),
+        StructField("Sog", DoubleType(), True),
+        StructField("time_utc", StringType(), True),
+    ])
+
+
+def state_schema():
+    from pyspark.sql.types import DoubleType, StringType, StructField, StructType
+
+    doubles = [StructField(name, DoubleType(), True) for name in VesselState._fields[:3]]
+    return StructType(doubles + [StructField("last_time_utc", StringType(), True)])
+
+
+def output_schema():
+    from pyspark.sql.types import DoubleType, StringType, StructField, StructType
+
+    return StructType([StructField(name, DoubleType() if name in ("latitude", "longitude") else StringType(), True)
+                       for name in OUTPUT_FIELDS])
+
+
+def haversine_nm(lat1, lon1, lat2, lon2):
+    """Great-circle distance in nautical miles."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi, dlambda = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlambda / 2) ** 2
+    return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a)) / KM_PER_NM
+
+
+def clean_sog(value):
+    """Reported SOG in knots, or None when missing (NaN in pandas) or the AIS "not available" value."""
+    if value is None or value != value or value >= ais.SOG_NOT_AVAILABLE:
+        return None
+    return float(value)
+
+
+def classify(calc_speed, speed_change):
+    """Alert type for a measured interval, or None."""
+    if calc_speed > HOT_MAX_SPEED_KNOTS:
+        return "GPS_SPOOFING" if speed_change > HOT_SPOOFING_SPEED_CHANGE_KNOTS else "IMPOSSIBLE_SPEED"
+    if speed_change > SUDDEN_SPEED_CHANGE_KNOTS:
+        return "SUDDEN_ACCELERATION"
+    return None
+
+
+Measurement = namedtuple("Measurement", ["alert_type", "replaces_reference", "calc_speed", "speed_change"])
+UNMEASURED = Measurement(None, False, 0.0, 0.0)
+
+
+def compare(prev, lat, lon, sog, seconds):
+    """Measure a ping taken `seconds` after the reference ping prev."""
+    if seconds < MIN_PING_INTERVAL_SECONDS:
+        return UNMEASURED
+    distance_nm = haversine_nm(prev.last_lat, prev.last_lon, lat, lon)
+    jitter = distance_nm * KM_PER_NM * 1000 < MIN_JUMP_DISTANCE_M
+    calc_speed = 0.0 if jitter else distance_nm / (seconds / 3600.0)
+    if calc_speed > POSITION_JUMP_KNOTS:
+        return Measurement(None, True, calc_speed, 0.0)
+    # An unknown SOG on either side is no evidence of a speed change.
+    speed_change = abs(sog - prev.last_sog) if sog is not None and prev.last_sog is not None else 0.0
+    return Measurement(classify(calc_speed, speed_change), True, calc_speed, speed_change)
+
+
+def _alert(mmsi, alert_type, severity, description, lat, lon, now_iso):
+    return {"mmsi": mmsi, "alert_type": alert_type, "severity": severity, "description": description,
+            "latitude": lat, "longitude": lon, "detected_at": now_iso}
+
+
+def _gap_alert(mmsi, prev, now_iso):
+    description = "No messages for >{} min — last seen at {}".format(AIS_GAP_MINUTES, prev.last_time_utc)
+    return _alert(mmsi, "AIS_GAP", "medium", description, prev.last_lat, prev.last_lon, now_iso)
+
+
+def _speed_alert(mmsi, measured, lat, lon, sog, now_iso):
+    description = "calculated_speed={:.1f}kn reported_sog={}kn speed_change={:.1f}kn".format(
+        measured.calc_speed, sog, measured.speed_change)
+    severity = "medium" if measured.alert_type == "SUDDEN_ACCELERATION" else "high"
+    return _alert(mmsi, measured.alert_type, severity, description, lat, lon, now_iso)
+
+
+def _frame(alerts):
+    import pandas as pd
+
+    return pd.DataFrame(alerts, columns=list(OUTPUT_FIELDS))
+
+
+def process_vessel(key, pdf_iter, state):
+    """One call per MMSI per micro-batch, plus one per timed-out MMSI (with no rows)."""
+    import pandas as pd
+
+    (mmsi,) = key
+    now_iso = pd.Timestamp.now("UTC").isoformat()
+
+    if state.hasTimedOut:
+        alerts = [_gap_alert(mmsi, VesselState(*state.get), now_iso)] if state.exists else []
+        state.remove()
+        return iter([_frame(alerts)])
+
+    alerts = []
+    for pdf in pdf_iter:
+        for row in pdf.itertuples(index=False):
+            lat, lon, sog, ts = row.Latitude, row.Longitude, clean_sog(row.Sog), row.time_utc
+            if pd.isna(lat) or pd.isna(lon) or ts is None:
+                continue
+            try:
+                current = pd.Timestamp(ts)
+            except (ValueError, TypeError):
+                continue
+            if state.exists:
+                prev = VesselState(*state.get)
+                seconds = (current - pd.Timestamp(prev.last_time_utc)).total_seconds()
+                measured = compare(prev, lat, lon, sog, seconds)
+                if measured.alert_type:
+                    alerts.append(_speed_alert(mmsi, measured, lat, lon, sog, now_iso))
+                if not measured.replaces_reference:
+                    continue
+            state.update(VesselState(lat, lon, sog, ts))
+
+    if state.exists:
+        state.setTimeoutDuration(GAP_TIMEOUT_MS)
+    return iter([_frame(alerts)])
