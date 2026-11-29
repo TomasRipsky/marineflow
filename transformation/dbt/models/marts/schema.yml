@@ -1,0 +1,394 @@
+version: 2
+
+models:
+
+  - name: vessel_activity_summary
+    description: >
+      Daily activity per vessel. Grain: (mmsi, date_day). Incremental: every run recomputes the days from the latest
+      stored day minus `incremental_reprocess_days`. Identity columns take the latest non-null value of the day;
+      primary_ocean_region is the most frequent region (ties: alphabetical). Distance is geodesic (st_distance) over
+      consecutive pings, excluding steps flagged as position jumps.
+    columns:
+      - name: mmsi
+        data_type: string
+        tests: [not_null]
+      - name: date_day
+        data_type: date
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "<= current_date()"
+              name: activity_date_day_not_in_future
+      - {name: vessel_name, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: vessel_type, data_type: string}
+      - name: position_count
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= 1"
+              name: activity_position_count_at_least_one
+      - {name: distinct_ports_visited, data_type: int64}
+      - {name: positions_in_port, data_type: int64}
+      - {name: positions_at_sea, data_type: int64}
+      - {name: first_seen, data_type: timestamp}
+      - {name: last_seen, data_type: timestamp}
+      - {name: active_minutes, data_type: int64}
+      - name: avg_speed_knots
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "is null or (avg_speed_knots >= 0 and avg_speed_knots < 60)"
+              name: activity_avg_speed_knots_plausible_range
+              config:
+                severity: warn
+      - {name: max_speed_knots, data_type: float64}
+      - {name: avg_underway_speed_knots, data_type: float64}
+      - {name: positions_stationary, data_type: int64}
+      - name: estimated_distance_km
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= 0"
+              name: activity_estimated_distance_km_non_negative
+      - {name: position_jumps, data_type: int64, description: "Steps flagged as position jumps (excluded from distance)."}
+      - {name: avg_speed_change_knots, data_type: float64}
+      - {name: max_speed_change_knots, data_type: float64}
+      - {name: avg_heading_change, data_type: float64}
+      - {name: max_heading_change, data_type: float64}
+      - {name: sudden_speed_changes, data_type: int64}
+      - {name: sharp_turns, data_type: int64}
+      - {name: ais_gaps_30min, data_type: int64}
+      - {name: ais_gaps, data_type: int64, description: "Silences of at least ais_gap_minutes before a ping of this day."}
+      - name: max_ais_gap_minutes
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "is null or max_ais_gap_minutes between 0 and {{ var('prev_ping_lookback_days') * 1440 + 1440 }}"
+              name: activity_max_ais_gap_within_lookback
+      - {name: last_known_port, data_type: string}
+      - {name: declared_destination, data_type: string}
+      - {name: last_latitude, data_type: float64}
+      - {name: last_longitude, data_type: float64}
+      - {name: source_system, data_type: string}
+      - {name: pipeline_version, data_type: string}
+      - {name: primary_ocean_region, data_type: string}
+      - {name: gold_processed_at, data_type: timestamp}
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [mmsi, date_day]
+
+  - name: port_traffic
+    description: >
+      Daily traffic per port zone. Grain: (port_name, date_day). Incremental like vessel_activity_summary. A port entry
+      is a ping in the port whose previous ping was outside it or in another port.
+    columns:
+      - name: port_name
+        data_type: string
+        tests: [not_null]
+      - {name: port_country, data_type: string}
+      - name: date_day
+        data_type: date
+        tests: [not_null]
+      - name: unique_vessels
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= 1"
+              name: port_unique_vessels_at_least_one
+      - {name: total_position_reports, data_type: int64}
+      - {name: cargo_vessels, data_type: int64}
+      - {name: tanker_vessels, data_type: int64}
+      - {name: passenger_vessels, data_type: int64}
+      - {name: fishing_vessels, data_type: int64}
+      - {name: tug_vessels, data_type: int64}
+      - {name: special_craft_vessels, data_type: int64}
+      - {name: sailing_or_pleasure_vessels, data_type: int64}
+      - {name: high_speed_craft_vessels, data_type: int64}
+      - {name: other_vessels, data_type: int64}
+      - {name: distinct_flag_countries, data_type: int64}
+      - {name: avg_speed_in_port, data_type: float64}
+      - {name: max_speed_in_port, data_type: float64}
+      - {name: sudden_speed_changes, data_type: int64}
+      - {name: avg_speed_change_knots, data_type: float64}
+      - {name: vessel_entries, data_type: int64}
+      - {name: first_activity, data_type: timestamp}
+      - {name: last_activity, data_type: timestamp}
+      - {name: gold_processed_at, data_type: timestamp}
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [port_name, date_day]
+      - dbt_utils.expression_is_true:
+          expression: "cargo_vessels + tanker_vessels + passenger_vessels + fishing_vessels + tug_vessels + special_craft_vessels + sailing_or_pleasure_vessels + high_speed_craft_vessels + other_vessels = unique_vessels"
+          name: vessel_type_breakdown_sums_to_unique_vessels
+
+  - name: vessel_erratic_course
+    description: >
+      Vessel-days with more than 10 heading changes above sharp_turn_degrees while averaging over 1 kn.
+      Grain: (mmsi, date_day). Rebuilt from vessel_activity_summary on every run (small).
+    columns:
+      - name: alert_id
+        data_type: string
+        tests: [not_null, unique]
+      - {name: mmsi, data_type: string}
+      - {name: date_day, data_type: date}
+      - {name: vessel_name, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: vessel_type, data_type: string}
+      - {name: ocean_region, data_type: string}
+      - {name: last_known_port, data_type: string}
+      - name: severity
+        data_type: string
+        tests:
+          - accepted_values:
+              values: [low, medium, high]
+      - name: sharp_turns
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "> 10"
+              name: erratic_sharp_turns_above_threshold
+      - {name: avg_heading_change, data_type: float64}
+      - {name: description, data_type: string}
+      - {name: avg_speed_knots, data_type: float64}
+      - {name: latitude, data_type: float64}
+      - {name: longitude, data_type: float64}
+      - {name: last_position_timestamp, data_type: timestamp}
+      - {name: gold_processed_at, data_type: timestamp}
+
+  - name: vessel_dark_events
+    description: >
+      AIS gaps: one row per ping that follows a silence of at least ais_gap_minutes from the same vessel.
+      Grain: (mmsi, signal_recovered_at). The previous ping comes from int_position_steps, which looks it up to
+      prev_ping_lookback_days back, so gaps longer than an incremental window are still found. Limitation: aisstream.io
+      relays terrestrial receivers, so most gaps mean the vessel left receiver range; nothing here separates a coverage
+      gap from a transponder switched off on purpose (that needs receiver coverage data). severity ranks gap length and
+      displacement, not intent; implied_speed_knots (displacement over the gap) helps spot implausible reappearances.
+    columns:
+      - name: dark_event_id
+        data_type: string
+        tests: [not_null, unique]
+      - {name: mmsi, data_type: string}
+      - {name: vessel_name, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: vessel_type_normalized, data_type: string}
+      - {name: signal_lost_at, data_type: timestamp}
+      - name: signal_recovered_at
+        data_type: timestamp
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "> signal_lost_at"
+              name: dark_recovery_after_loss
+      - name: gap_minutes
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= {{ var('ais_gap_minutes') }}"
+              name: dark_gap_minutes_above_threshold
+      - {name: last_known_lat, data_type: float64}
+      - {name: last_known_lon, data_type: float64}
+      - {name: reappearance_lat, data_type: float64}
+      - {name: reappearance_lon, data_type: float64}
+      - {name: ocean_region, data_type: string}
+      - {name: port_country, data_type: string}
+      - {name: last_known_port, data_type: string}
+      - {name: reappearance_port, data_type: string}
+      - name: displacement_km
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "between 0 and 20040"
+              name: dark_displacement_physically_possible
+      - {name: implied_speed_knots, data_type: float64}
+      - {name: event_date, data_type: date}
+      - name: severity
+        data_type: string
+        tests:
+          - accepted_values:
+              values: [CRITICAL, HIGH, MEDIUM]
+      - {name: reappeared_in_other_port, data_type: boolean}
+    tests:
+      - dbt_utils.expression_is_true:
+          expression: "abs(timestamp_diff(signal_recovered_at, signal_lost_at, minute) - gap_minutes) <= 1"
+          name: dark_gap_minutes_consistent_with_timestamps
+
+  - name: vessel_speed_anomalies
+    description: >
+      Speed anomalies between consecutive pings at least min_ping_interval_seconds apart. Calculated speed is only
+      trusted when the pings are also min_jump_distance_m apart (closer is GPS jitter). anomaly_type:
+      POSITION_JUMP (calculated speed above position_jump_knots: bad data, not vessel behaviour; excluded from the risk
+      score), SPEED_MISMATCH (above the type's speed limit and the reported SOG disagrees with it by at least
+      sudden_speed_change_knots: the reported position or speed is wrong, which spoofing would also cause),
+      OVER_TYPE_LIMIT (above the type's limit, consistent with the reported SOG), SUDDEN_SPEED_CHANGE (reported SOG
+      changed by at least sudden_speed_change_knots).
+    columns:
+      - name: anomaly_id
+        data_type: string
+        tests: [not_null, unique]
+      - {name: mmsi, data_type: string}
+      - {name: vessel_name, data_type: string}
+      - {name: vessel_type_normalized, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: ocean_region, data_type: string}
+      - {name: port_country, data_type: string}
+      - {name: event_timestamp, data_type: timestamp}
+      - {name: event_date, data_type: date}
+      - name: seconds_since_prev
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= {{ var('min_ping_interval_seconds') }}"
+              name: speed_only_between_spaced_pings
+      - {name: distance_m, data_type: float64}
+      - name: reported_sog
+        data_type: float64
+        description: "Silver turns the AIS 'not available' value (102.3) into null, so this range check should not fire."
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "is null or (reported_sog >= 0 and reported_sog < 102.3)"
+              name: speed_reported_sog_valid_ais_range
+              config:
+                severity: warn
+      - {name: calculated_speed_knots, data_type: float64}
+      - {name: speed_change_knots, data_type: float64}
+      - {name: type_max_speed, data_type: float64}
+      - {name: speed_delta_knots, data_type: float64}
+      - {name: speed_excess_knots, data_type: float64}
+      - {name: latitude, data_type: float64}
+      - {name: longitude, data_type: float64}
+      - name: anomaly_type
+        data_type: string
+        tests:
+          - accepted_values:
+              values: [POSITION_JUMP, SPEED_MISMATCH, OVER_TYPE_LIMIT, SUDDEN_SPEED_CHANGE]
+    tests:
+      - dbt_utils.expression_is_true:
+          name: speed_anomaly_type_matches_its_rule
+          expression: >
+            (anomaly_type = 'POSITION_JUMP' and calculated_speed_knots > {{ var('position_jump_knots') }})
+            or (anomaly_type in ('SPEED_MISMATCH', 'OVER_TYPE_LIMIT') and speed_excess_knots > 0
+                and calculated_speed_knots <= {{ var('position_jump_knots') }})
+            or (anomaly_type = 'SUDDEN_SPEED_CHANGE' and speed_change_knots >= {{ var('sudden_speed_change_knots') }})
+      - dbt_utils.expression_is_true:
+          name: speed_alert_unmapped_vessel_types
+          expression: "type_max_speed != 35.0 or vessel_type_normalized in ('other', 'unknown')"
+          config:
+            severity: warn
+
+  - name: vessel_loitering
+    description: >
+      Loitering sessions (gaps and islands): consecutive pings of a vessel between loiter_min_sog and loiter_max_sog,
+      outside port zones, not declared at anchor or moored, inside one 0.1 degree cell. A session ends when the vessel
+      leaves the cell or the band, or after a silence of loiter_session_break_minutes; it is kept when it lasts at
+      least loiter_min_minutes. Leaving a cell and coming back gives two sessions. loiter_event_id = md5(mmsi,
+      window_start); incremental runs rebuild still-open sessions from their start, so sessions never overlap.
+    columns:
+      - name: loiter_event_id
+        data_type: string
+        tests: [not_null, unique]
+      - {name: mmsi, data_type: string}
+      - {name: vessel_name, data_type: string}
+      - {name: vessel_type_normalized, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: ocean_region, data_type: string}
+      - {name: lat_cell, data_type: float64}
+      - {name: lon_cell, data_type: float64}
+      - {name: loiter_zone, data_type: string}
+      - {name: window_start, data_type: timestamp}
+      - name: window_end
+        data_type: timestamp
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "> window_start"
+              name: loiter_window_end_after_start
+      - {name: position_count, data_type: int64}
+      - name: duration_minutes
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: ">= {{ var('loiter_min_minutes') }}"
+              name: loiter_duration_above_threshold
+      - name: avg_speed_knots
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "between {{ var('loiter_min_sog') }} and {{ var('loiter_max_sog') }}"
+              name: loiter_avg_speed_within_band
+      - {name: avg_heading_change, data_type: float64}
+      - {name: event_date, data_type: date}
+      - name: risk_level
+        data_type: string
+        tests:
+          - accepted_values:
+              values: [HIGH, MEDIUM, LOW]
+
+  - name: vessel_risk_score
+    description: >
+      Daily risk score per vessel over the last risk_window_days. Grain: (mmsi, score_date). risk_points is the sum,
+      per event, of the weights in the var risk_weights: AIS gap by severity (CRITICAL 15, HIGH 10, MEDIUM 5), gap
+      that reappears in another port +8, SPEED_MISMATCH 15, OVER_TYPE_LIMIT 5, SUDDEN_SPEED_CHANGE 2, loitering
+      session 3. POSITION_JUMP rows are data errors and never count. risk_score = least(risk_points, 100), so it is
+      bounded 0-100 and saturates; compare risk_points to rank vessels above 100.
+    columns:
+      - name: score_id
+        data_type: string
+        tests: [not_null, unique]
+      - {name: mmsi, data_type: string}
+      - {name: vessel_name, data_type: string}
+      - {name: vessel_type_normalized, data_type: string}
+      - {name: flag_country, data_type: string}
+      - {name: last_known_port, data_type: string}
+      - {name: dark_events_30d, data_type: int64}
+      - {name: port_change_gaps_30d, data_type: int64}
+      - {name: speed_anomalies_30d, data_type: int64, description: "Speed anomalies other than POSITION_JUMP."}
+      - {name: speed_mismatches_30d, data_type: int64}
+      - {name: loiter_events_30d, data_type: int64}
+      - {name: risk_points, data_type: int64}
+      - name: risk_score
+        data_type: int64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "between 1 and 100"
+              name: risk_score_bounded
+      - {name: score_date, data_type: date}
+
+  - name: dq_daily_metrics
+    description: >
+      Data quality per Silver day (positions): rows, vessels, duplicates removed by staging, share of rows per dq flag,
+      share of vessels without a known type, processing latency (processing_timestamp - event_timestamp), the
+      Bronze-Silver row difference and the rows Bronze rejected. Incremental on metric_date.
+    columns:
+      - name: metric_date
+        data_type: date
+        tests: [not_null, unique]
+      - {name: silver_rows, data_type: int64}
+      - {name: duplicates_removed, data_type: int64}
+      - {name: vessels, data_type: int64}
+      - {name: pct_null_island, data_type: float64}
+      - {name: pct_invalid_mmsi, data_type: float64}
+      - {name: pct_implausible_sog, data_type: float64}
+      - name: pct_unknown_flag
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "<= {{ var('dq_max_unknown_share_pct') }}"
+              name: dq_unknown_flag_coverage
+              config:
+                severity: warn
+                where: "metric_date >= date_sub(current_date(), interval 1 day)"
+      - name: pct_unknown_type
+        data_type: float64
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "<= {{ var('dq_max_unknown_share_pct') }}"
+              name: dq_unknown_type_coverage
+              config:
+                severity: warn
+                where: "metric_date >= date_sub(current_date(), interval 1 day)"
+      - {name: latency_p50_seconds, data_type: int64}
+      - {name: latency_p99_seconds, data_type: int64}
+      - {name: bronze_rows, data_type: int64}
+      - {name: bronze_silver_diff_pct, data_type: float64}
+      - {name: rejected_positions, data_type: int64}
+      - {name: rejected_metadata, data_type: int64}
+      - {name: computed_at, data_type: timestamp}
