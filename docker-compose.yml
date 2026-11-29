@@ -44,16 +44,16 @@ x-stream: &stream
     - ./processing/spark-conf/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
     - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
     - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-    - spark-ivy-cache:/opt/spark/.ivy2
     - hot-alerts-checkpoint-v2:/opt/spark/checkpoints/hot_alerts_v2
     - stream-run:/opt/spark/run
   networks:
     - marineflow-net
 
-# The flags of the CLAUDE.md / README spark-submit template; SPARK_MASTER, DRIVER_MEMORY and STREAM come from each service.
+# The flags of the CLAUDE.md / README spark-submit template, minus --packages: the Kafka and Delta jars are baked
+# into the image (processing/Dockerfile). SPARK_MASTER, DRIVER_MEMORY and STREAM (the run.py arguments) come from
+# each service.
 x-gcs-submit: &gcs-submit >-
   exec /opt/spark/bin/spark-submit --master $$SPARK_MASTER --driver-memory $$DRIVER_MEMORY
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0
   --conf spark.ui.prometheus.enabled=true
   --conf spark.sql.streaming.metricsEnabled=true
   --conf spark.hadoop.fs.gs.impl=com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem
@@ -65,10 +65,9 @@ x-gcs-submit: &gcs-submit >-
   --driver-class-path /opt/spark/processing/jars/gcs-connector-hadoop3-latest.jar
   /opt/spark/processing/marineflow/run.py $$STREAM
 
-# Hot alerts is Kafka to Kafka: only the Kafka package, no GCS jars.
+# Hot alerts is Kafka to Kafka: no GCS jars (the Kafka jars are in the image).
 x-hot-submit: &hot-submit >-
   exec /opt/spark/bin/spark-submit --master $$SPARK_MASTER --driver-memory $$DRIVER_MEMORY
-  --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0
   --conf spark.ui.prometheus.enabled=true
   --conf spark.sql.streaming.metricsEnabled=true
   /opt/spark/processing/marineflow/run.py $$STREAM
@@ -123,6 +122,18 @@ services:
       <<: *stream-env
       STREAM: hot_alerts
       SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 1g
+
+  # Hourly OPTIMIZE and daily VACUUM of the Delta tables (run.py maintain), decoupled from the streams.
+  # Stops on the marker lake_maintenance.stop like a stream; no Prometheus target.
+  lake-maintenance:
+    <<: *stream
+    container_name: marineflow-lake-maintenance
+    command: [*gcs-submit]
+    environment:
+      <<: *stream-env
+      STREAM: maintain
+      SPARK_MASTER: local[1]
       DRIVER_MEMORY: 1g
 
   # ---------------------------------------------------------------------------
