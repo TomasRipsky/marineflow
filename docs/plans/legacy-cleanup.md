@@ -38,6 +38,9 @@ that belongs only to the old version. This file is deleted last, together with t
 - [ ] GCS / BigQuery: every test dataset and test path used for the small-dataset validation.
 - [ ] Silver Parquet written with the old schema (replaced by the backfill from Bronze).
 - [ ] Docker: the v1 hot-alerts checkpoint volume, and images no service uses.
+- [ ] BigQuery: `*__dbt_tmp*` tables that dbt unit tests leave in `marineflow_gold` / `marineflow_silver` (they
+  expire after 12 h; confirm none remain). From now on unit tests run against the test datasets only.
+- [ ] dbt version: local venv runs dbt 1.12.5 while CI pins dbt-bigquery 1.8.2; align them to one version.
 
 ## dbt
 - [ ] `models/gold/` (moved to `marts/`): no leftovers of the old folder or its config keys in `dbt_project.yml`.
