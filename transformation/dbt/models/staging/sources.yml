@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: silver
     database: marineflow-489815
-    schema: marineflow_silver
+    schema: "{{ 'test_' if target.name == 'test' }}marineflow_silver"
     description: >
       Cleaned and enriched vessel data from the Silver Spark jobs. External hive-partitioned tables: BigQuery prunes
       files only on `partition_date`, so every query must filter on it.
@@ -72,7 +72,7 @@ sources:
 
   - name: bronze
     database: marineflow-489815
-    schema: marineflow_bronze
+    schema: "{{ 'test_' if target.name == 'test' }}marineflow_bronze"
     description: "Bronze external tables, hive-partitioned by partition_date (and partition_hour for positions)."
     tables:
       - name: vessel_positions_raw
