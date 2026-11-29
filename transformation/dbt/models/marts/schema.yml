@@ -220,7 +220,9 @@ models:
       score), SPEED_MISMATCH (above the type's speed limit and the reported SOG disagrees with it by at least
       sudden_speed_change_knots: the reported position or speed is wrong, which spoofing would also cause),
       OVER_TYPE_LIMIT (above the type's limit, consistent with the reported SOG), SUDDEN_SPEED_CHANGE (reported SOG
-      changed by at least sudden_speed_change_knots).
+      changed by at least sudden_speed_change_knots and the calculated speed of two consecutive measurable steps
+      changed as much), SOG_GLITCH (the reported SOG jumped but the track did not: a transponder reading error, data
+      quality only, excluded from the risk score).
     columns:
       - name: anomaly_id
         data_type: string
@@ -260,7 +262,7 @@ models:
         data_type: string
         tests:
           - accepted_values:
-              values: [POSITION_JUMP, SPEED_MISMATCH, OVER_TYPE_LIMIT, SUDDEN_SPEED_CHANGE]
+              values: [POSITION_JUMP, SOG_GLITCH, SPEED_MISMATCH, OVER_TYPE_LIMIT, SUDDEN_SPEED_CHANGE]
     tests:
       - dbt_utils.expression_is_true:
           name: speed_anomaly_type_matches_its_rule
@@ -268,7 +270,7 @@ models:
             (anomaly_type = 'POSITION_JUMP' and calculated_speed_knots > {{ var('position_jump_knots') }})
             or (anomaly_type in ('SPEED_MISMATCH', 'OVER_TYPE_LIMIT') and speed_excess_knots > 0
                 and calculated_speed_knots <= {{ var('position_jump_knots') }})
-            or (anomaly_type = 'SUDDEN_SPEED_CHANGE' and speed_change_knots >= {{ var('sudden_speed_change_knots') }})
+            or (anomaly_type in ('SUDDEN_SPEED_CHANGE', 'SOG_GLITCH') and speed_change_knots >= {{ var('sudden_speed_change_knots') }})
       - dbt_utils.expression_is_true:
           name: speed_alert_unmapped_vessel_types
           expression: "type_max_speed != 35.0 or vessel_type_normalized in ('other', 'unknown')"
@@ -324,10 +326,11 @@ models:
 
   - name: vessel_risk_score
     description: >
-      Daily risk score per vessel over the last risk_window_days. Grain: (mmsi, score_date). risk_points is the sum,
+      Risk score per vessel for every day it was seen, over the risk_window_days ending that day (so history can be
+      rebuilt). Grain: (mmsi, score_date). risk_points is the sum,
       per event, of the weights in the var risk_weights: AIS gap by severity (CRITICAL 15, HIGH 10, MEDIUM 5), gap
       that reappears in another port +8, SPEED_MISMATCH 15, OVER_TYPE_LIMIT 5, SUDDEN_SPEED_CHANGE 2, loitering
-      session 3. POSITION_JUMP rows are data errors and never count. risk_score = least(risk_points, 100), so it is
+      session 3. POSITION_JUMP and SOG_GLITCH rows are data errors and never count. risk_score = least(risk_points, 100), so it is
       bounded 0-100 and saturates; compare risk_points to rank vessels above 100.
     columns:
       - name: score_id

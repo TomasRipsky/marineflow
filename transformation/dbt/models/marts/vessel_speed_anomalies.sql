@@ -35,9 +35,14 @@ with_limits as (
     select
         s.*,
         coalesce(t.max_speed_knots, 35.0) as type_max_speed,
-        s.is_measurable_step and s.calculated_speed_knots > coalesce(t.max_speed_knots, 35.0) as is_over_type_limit
+        s.is_measurable_step and s.calculated_speed_knots > coalesce(t.max_speed_knots, 35.0) as is_over_type_limit,
+        s.is_measurable_step
+            and lag(s.is_measurable_step) over vessel_steps
+            and abs(s.calculated_speed_knots - lag(s.calculated_speed_knots) over vessel_steps)
+                >= {{ var('sudden_speed_change_knots') }}                    as is_confirmed_speed_change
     from steps s
     left join type_limits t using (vessel_type_normalized)
+    window vessel_steps as (partition by s.mmsi order by s.event_timestamp)
 ),
 
 classified as (
@@ -51,8 +56,10 @@ classified as (
                 then 'SPEED_MISMATCH'
             when is_over_type_limit
                 then 'OVER_TYPE_LIMIT'
-            when speed_change_knots >= {{ var('sudden_speed_change_knots') }}
+            when speed_change_knots >= {{ var('sudden_speed_change_knots') }} and is_confirmed_speed_change
                 then 'SUDDEN_SPEED_CHANGE'
+            when speed_change_knots >= {{ var('sudden_speed_change_knots') }}
+                then 'SOG_GLITCH'
         end as anomaly_type
     from with_limits
 )
