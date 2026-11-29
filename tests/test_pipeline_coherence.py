@@ -6,6 +6,8 @@ import yaml
 
 from helpers import DBT_DIR, ROOT, SPARK_DIR
 
+MARTS = DBT_DIR / "models/marts"
+
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
 
@@ -14,9 +16,9 @@ class DagTest(unittest.TestCase):
     def setUp(self):
         self.dag = (ROOT / "orchestration/dags/marineflow_pipeline.py").read_text()
 
-    def test_every_gold_model_is_run_by_the_dag(self):
+    def test_every_model_is_run_by_the_dag(self):
         """vessel_erratic_course once had schema tests but was never built by the DAG."""
-        gold = {p.stem for p in (DBT_DIR / "models/gold").glob("*.sql")}
+        gold = {p.stem for p in (DBT_DIR / "models").rglob("*.sql")}
         selected = set()
         for selection in re.findall(r'run --select ([a-z_ ]+)"', self.dag):
             selected |= set(selection.split())
@@ -40,12 +42,22 @@ class DagTest(unittest.TestCase):
     def test_staging_view_is_rebuilt_before_any_gold_model(self):
         """dbt does not rebuild a view that is only referenced: the DAG once ran gold models against a stale
         stg_vessel_positions (still selecting a renamed Silver column) and every one of them failed."""
-        self.assertIn('DBT_CMD.format("run --select stg_vessel_positions")', self.dag)
-        self.assertIn("check_silver >> dbt_staging >> [dbt_batch, dbt_dark, dbt_speed, dbt_loitering]", self.dag)
+        self.assertIn('DBT_CMD.format("run --select stg_vessel_metadata stg_vessel_positions")', self.dag)
+        self.assertIn("check_silver >> dbt_staging >> dbt_intermediate >> [dbt_batch, dbt_dark, dbt_speed, dbt_loitering]",
+                      self.dag)
+
+    def test_intermediate_tables_are_built_before_the_marts(self):
+        self.assertIn('DBT_CMD.format("run --select int_vessel_last_ping_daily int_position_steps")', self.dag)
 
     def test_erratic_course_waits_for_the_activity_summary(self):
         self.assertIn("dbt_batch >> dbt_erratic", self.dag)
+        self.assertIn("[dbt_batch, dbt_dark, dbt_speed, dbt_loitering] >> dbt_risk", self.dag)
         self.assertIn("[dbt_erratic, dbt_risk] >> dbt_test", self.dag)
+
+    def test_source_freshness_never_blocks_the_gold_run(self):
+        self.assertIn('DBT_CMD.format("source freshness")', self.dag)
+        self.assertIn("check_silver >> dbt_freshness\n", self.dag)
+        self.assertNotRegex(self.dag, r"dbt_freshness\s*>>")
 
 
 class DbtModelsTest(unittest.TestCase):
@@ -61,24 +73,52 @@ class DbtModelsTest(unittest.TestCase):
 
     def test_loitering_carries_no_always_null_port_columns(self):
         """vessel_loitering only looks outside port zones, where Silver leaves these three null."""
-        sql = (DBT_DIR / "models/gold/vessel_loitering.sql").read_text()
+        sql = (MARTS / "vessel_loitering.sql").read_text()
         code = "\n".join(line.split("--")[0] for line in sql.splitlines())   # ignore comments
         for column in ("port_name", "port_country", "distance_to_port_km"):
             with self.subTest(column=column):
                 self.assertNotIn(column, code)
 
-    def test_models_that_lost_columns_sync_their_schema(self):
-        """dbt's incremental merge inserts the target table's columns; a column removed from the model
-        would break every run until a full refresh, unless the schema is synced."""
-        for model in ("vessel_loitering", "vessel_risk_score"):
-            with self.subTest(model=model):
-                sql = (DBT_DIR / f"models/gold/{model}.sql").read_text()
-                self.assertIn("on_schema_change='sync_all_columns'", sql)
+    def test_incremental_marts_with_contracts_append_new_columns(self):
+        """An enforced contract on an incremental model only allows append_new_columns or fail (dbt refuses to
+        parse otherwise). Removing a column from a mart therefore needs a --full-refresh of that mart."""
+        project = yaml.safe_load((DBT_DIR / "dbt_project.yml").read_text())
+        marts = project["models"]["marineflow"]["marts"]
+        self.assertTrue(marts["+contract"]["enforced"])
+        self.assertEqual(marts["+on_schema_change"], "append_new_columns")
 
-    def test_risk_score_still_weights_the_remaining_signals(self):
-        sql = (DBT_DIR / "models/gold/vessel_risk_score.sql").read_text()
-        for term in ("dark_score", "port_change_gaps", "spoofing_signals", "speed_anomalies", "loiter_events"):
-            self.assertIn(term, sql)
+    def test_risk_score_weights_come_from_vars_and_exclude_position_jumps(self):
+        sql = (MARTS / "vessel_risk_score.sql").read_text()
+        weights = yaml.safe_load((DBT_DIR / "dbt_project.yml").read_text())["vars"]["risk_weights"]
+        for name in weights:
+            with self.subTest(weight=name):
+                self.assertIn(f"w.{name}", sql)
+        self.assertIn("anomaly_type != 'POSITION_JUMP'", sql)
+        self.assertIn("least(risk_points, 100)", sql)
+
+    def test_detector_thresholds_are_dbt_vars(self):
+        """Contract C3: thresholds live in dbt_project.yml vars (shared with the hot path), not in the SQL."""
+        names = ("min_ping_interval_seconds", "min_jump_distance_m", "position_jump_knots", "ais_gap_minutes",
+                 "loiter_min_sog", "loiter_max_sog", "loiter_min_minutes", "loiter_session_break_minutes",
+                 "sudden_speed_change_knots")
+        variables = yaml.safe_load((DBT_DIR / "dbt_project.yml").read_text())["vars"]
+        used = "".join(p.read_text() for p in (DBT_DIR / "models").rglob("*.sql"))
+        for name in names:
+            with self.subTest(var=name):
+                self.assertIn(name, variables)
+                self.assertIn(f"var('{name}')", used)
+
+    def test_silver_reads_prune_on_partition_date(self):
+        """External hive tables only prune on the partition column: a Silver read without it is a full scan."""
+        staging = (DBT_DIR / "models/staging/stg_vessel_positions.sql").read_text()
+        self.assertIn("partition by partition_date,", staging)   # lets a reader's filter reach the external table
+        for path in list((DBT_DIR / "models").rglob("*.sql")) + list((DBT_DIR / "tests").glob("*.sql")):
+            text = path.read_text()
+            if path.stem == "stg_vessel_positions":
+                continue
+            if any(read in text for read in ("source('silver'", "source('bronze'", "ref('stg_vessel_positions')")):
+                with self.subTest(file=path.name):
+                    self.assertIn("partition_date >=", text)
 
 
 class ComposeWiringTest(unittest.TestCase):
@@ -160,7 +200,7 @@ class ExternalTableUriTest(unittest.TestCase):
     def test_external_tables_never_read_the_committer_temp_directory(self):
         tf = (ROOT / "infra/terraform/modules/bigquery/main.tf").read_text()
         uris = re.findall(r'source_uris\s+=\s+\["([^"]+)"\]', tf)
-        self.assertEqual(len(uris), 4)
+        self.assertGreaterEqual(len(uris), 4)
         for uri in uris:
             with self.subTest(uri=uri):
                 self.assertTrue(uri.endswith("/partition_date=*"), uri)
@@ -171,14 +211,18 @@ class IncrementalCutoffTest(unittest.TestCase):
     'event_timestamp >= NULL' keeps no rows: a first run that finds nothing leaves the table empty for ever (seen live:
     vessel_speed_anomalies stayed at 0 rows while the same SQL, run by hand, found 938)."""
 
-    def test_every_incremental_cutoff_has_a_fallback_for_an_empty_table(self):
+    def test_the_cutoff_macro_has_a_fallback_for_an_empty_table(self):
+        macro = (DBT_DIR / "macros/incremental_cutoff_date.sql").read_text()
+        self.assertIn("coalesce(max(", macro)
+        self.assertIn("date '1970-01-01'", macro)
+
+    def test_every_incremental_cutoff_uses_the_macro_or_a_fallback(self):
         checked = 0
-        for path in (DBT_DIR / "models/gold").glob("*.sql"):
+        for path in (DBT_DIR / "models").rglob("*.sql"):
             text = path.read_text()
             for block in re.findall(r"\{% if is_incremental\(\) %\}(.*?)\{% endif %\}", text, flags=re.S):
-                if "{{ this }}" in block and "max(" in block:
+                if "incremental_cutoff_date(" in block or ("{{ this }}" in block and "max(" in block):
                     checked += 1
                     with self.subTest(model=path.stem):
-                        self.assertIn("coalesce(", block)
-        self.assertGreaterEqual(checked, 3)
-
+                        self.assertTrue("incremental_cutoff_date(" in block or "coalesce(" in block)
+        self.assertGreaterEqual(checked, 6)

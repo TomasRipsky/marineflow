@@ -15,10 +15,13 @@
 #
 # What this DAG DOES:
 #   - Verify new Silver data has arrived since the last run
-#   - Rebuild the staging view stg_vessel_positions, so a change to it (or to the Silver
-#     schema it reads) reaches BigQuery; the gold models only read the deployed view
-#   - Run dbt to materialize Gold models (vessel_activity_summary, port_traffic,etc)
-#   - Run dbt data quality tests
+#   - Check Silver freshness with `dbt source freshness` (a side task: a warning or an
+#     error there never blocks the gold run)
+#   - Rebuild the staging views (stg_vessel_metadata, stg_vessel_positions), so a change to
+#     them (or to the Silver schema they read) reaches BigQuery; nothing else rebuilds a view
+#   - Build the shared intermediate tables (each vessel's previous ping, steps between pings)
+#   - Run dbt to materialize the marts (daily summaries, detectors, risk score, DQ metrics)
+#   - Run the dbt data tests (unit tests run in CI, not here)
 #
 # Schedule: every hour at :05 (gives Silver ~5 min to process the latest data)
 #
@@ -29,17 +32,18 @@
 #
 # Task graph:
 #
-#   check_silver_data_arrived
+#   check_silver_data_arrived ──► dbt_source_freshness   (side branch, never blocks)
 #             │
 #        dbt_staging
+#             │
+#      dbt_intermediate
 #             │
 #   ┌─────────┼──────────────┬──────────────┐
 #   │         │              │              │
 # dbt_batch  dbt_dark   dbt_speed   dbt_loitering      (parallel)
-#   │         └──────────────┼──────────────┘
+#   │  └──────┴──────────────┼──────────────┘
 #   │                        │
 # dbt_erratic          dbt_risk_score
-#   │  (needs vessel_activity_summary from dbt_batch)
 #   └────────────┬───────────┘
 #                │
 #             dbt_test
@@ -142,11 +146,14 @@ locally they run in dedicated Docker containers.
 
 ### Task flow
 1. **check_silver_data_arrived** — verify Silver has new data (last 2h)
-2. **dbt_batch_models** — `vessel_activity_summary`, `port_traffic`
-3. **dbt_dark_events / dbt_speed_anomalies / dbt_loitering** — incremental detection models, in parallel
-4. **dbt_erratic_course** — `vessel_erratic_course` (reads `vessel_activity_summary`, so it waits for step 2)
-5. **dbt_risk_score** — aggregates the three detection models
-6. **dbt_test** — run data quality tests (not_null, unique, accepted_values)
+2. **dbt_source_freshness** — Silver freshness (warn 15 min, error 60 min); a side task that never blocks
+3. **dbt_staging** — the staging views
+4. **dbt_intermediate** — `int_vessel_last_ping_daily`, then `int_position_steps`
+5. **dbt_batch_models** — `vessel_activity_summary`, `port_traffic`, `dq_daily_metrics`
+6. **dbt_dark_events / dbt_speed_anomalies / dbt_loitering** — detectors, in parallel
+7. **dbt_erratic_course** — reads `vessel_activity_summary`
+8. **dbt_risk_score** — the three detectors plus the activity summary
+9. **dbt_test** — data tests (failures stored in `marineflow_dq`)
 
 ### Silver compaction
 Not part of this DAG. `processing/spark_streaming/compact_silver.py` merges the
@@ -173,43 +180,59 @@ automatic compaction.
     DBT = "/home/airflow/.local/bin/dbt"
     DBT_CMD = f"cd {DBT_DIR} && {DBT} {{}} --profiles-dir {DBT_PROFILES} --target prod"
 
-    # ── 1b. dbt — staging view ─────────────────────────────────────────────
-    # Every gold model reads stg_vessel_positions. dbt does not rebuild a view that is only
-    # referenced, so without this task a change to the view (or a renamed Silver column) never
-    # reaches BigQuery and every gold model fails on the stale view.
-    dbt_staging = BashOperator(
-        task_id="dbt_staging",
-        bash_command=DBT_CMD.format("run --select stg_vessel_positions"),
-        doc_md="Rebuild the staging view (Silver positions joined with the latest metadata per vessel).",
+    # ── 1b. dbt — source freshness (side branch) ───────────────────────────
+    # Nothing waits on this task, so a stale-Silver error shows up red in Airflow without
+    # stopping the gold run.
+    dbt_freshness = BashOperator(
+        task_id="dbt_source_freshness",
+        bash_command=DBT_CMD.format("source freshness"),
+        retries=0,
+        doc_md="Warn when Silver is 15 min old, error at 60 min. Does not block the gold run.",
     )
 
-    # ── 2. dbt — batch models (no dependencies between them) ───────────────
+    # ── 1c. dbt — staging views ────────────────────────────────────────────
+    # dbt does not rebuild a view that is only referenced, so without this task a change to a
+    # view (or a renamed Silver column) never reaches BigQuery and every model fails on it.
+    dbt_staging = BashOperator(
+        task_id="dbt_staging",
+        bash_command=DBT_CMD.format("run --select stg_vessel_metadata stg_vessel_positions"),
+        doc_md="Rebuild the staging views (deduplicated Silver positions, latest metadata per vessel).",
+    )
+
+    # ── 1d. dbt — intermediate tables shared by every mart ─────────────────
+    dbt_intermediate = BashOperator(
+        task_id="dbt_intermediate",
+        bash_command=DBT_CMD.format("run --select int_vessel_last_ping_daily int_position_steps"),
+        doc_md="Each vessel's last ping per day, then every position with its previous ping.",
+    )
+
+    # ── 2. dbt — daily models ──────────────────────────────────────────────
     dbt_batch = BashOperator(
         task_id="dbt_batch_models",
         bash_command=DBT_CMD.format(
-            "run --select vessel_activity_summary port_traffic"
+            "run --select vessel_activity_summary port_traffic dq_daily_metrics"
         ),
-        doc_md="Materialize batch Gold models — no inter-model dependencies.",
+        doc_md="Daily summaries per vessel and port, and the data quality metrics.",
     )
 
     # ── 3. dbt — incremental detection models ─────────────────────────────
-    # Run in parallel — all read from stg_vessel_positions independently
+    # Run in parallel — all read int_position_steps
     dbt_dark = BashOperator(
         task_id="dbt_dark_events",
         bash_command=DBT_CMD.format("run --select vessel_dark_events"),
-        doc_md="Detect AIS blackout events (gap > 120 min).",
+        doc_md="Detect AIS gaps (silence of at least ais_gap_minutes).",
     )
 
     dbt_speed = BashOperator(
         task_id="dbt_speed_anomalies",
         bash_command=DBT_CMD.format("run --select vessel_speed_anomalies"),
-        doc_md="Detect GPS spoofing, impossible speeds and sudden accelerations.",
+        doc_md="Detect position jumps, speeds above the type limit and sudden speed changes.",
     )
 
     dbt_loitering = BashOperator(
         task_id="dbt_loitering",
         bash_command=DBT_CMD.format("run --select vessel_loitering"),
-        doc_md="Detect loitering sessions: slow movement outside port zones for over 3 hours.",
+        doc_md="Detect loitering sessions: slow movement in one cell outside port zones.",
     )
 
     # ── 3b. dbt — erratic course (reads vessel_activity_summary) ───────────
@@ -223,29 +246,19 @@ automatic compaction.
     dbt_risk = BashOperator(
         task_id="dbt_risk_score",
         bash_command=DBT_CMD.format("run --select vessel_risk_score"),
-        doc_md="Aggregate 30-day risk score from dark events, speed anomalies and loitering.",
+        doc_md="Bounded 0-100 risk score from AIS gaps, speed anomalies and loitering.",
     )
 
     # ── 5. dbt test — all models ───────────────────────────────────────────
     dbt_test = BashOperator(
         task_id="dbt_test",
-        bash_command=DBT_CMD.format("test"),
-        doc_md="Run all data quality tests across Gold models.",
+        bash_command=DBT_CMD.format("test --exclude test_type:unit"),
+        doc_md="Run the data tests; failures are stored in marineflow_dq. Unit tests run in CI.",
     )
 
     # ── Dependencies ───────────────────────────────────────────────────────
-    #
-    #   check_silver
-    #        │
-    #   dbt_staging
-    #        │
-    #   dbt_batch   ──┬── dbt_erratic ─────┐
-    #   dbt_dark    ──┤                    │
-    #   dbt_speed   ──┼── dbt_risk_score ──┤  (detection models run in parallel)
-    #   dbt_loitering─┘                    │
-    #                                 dbt_test
-    #
-    check_silver >> dbt_staging >> [dbt_batch, dbt_dark, dbt_speed, dbt_loitering]
+    check_silver >> dbt_freshness
+    check_silver >> dbt_staging >> dbt_intermediate >> [dbt_batch, dbt_dark, dbt_speed, dbt_loitering]
     dbt_batch >> dbt_erratic
-    [dbt_dark, dbt_speed, dbt_loitering] >> dbt_risk
+    [dbt_batch, dbt_dark, dbt_speed, dbt_loitering] >> dbt_risk
     [dbt_erratic, dbt_risk] >> dbt_test
