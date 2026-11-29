@@ -13,15 +13,15 @@ select
     primary_ocean_region                    as ocean_region,
     last_known_port,
     case
-        when sharp_turns > 20 then 'high'
-        when sharp_turns > 10 then 'medium'
+        when sharp_turns > 2 * {{ var('erratic_min_sharp_turns') }} then 'high'
+        when sharp_turns > {{ var('erratic_min_sharp_turns') }} then 'medium'
         else 'low'
     end                                     as severity,
     sharp_turns,
     avg_heading_change,
     concat(
         cast(sharp_turns as string),
-        ' sharp turns (>{{ var("sharp_turn_degrees") }} degrees), average heading change ',
+        ' sharp course changes underway (>{{ var("sharp_turn_degrees") }} degrees at {{ var("sharp_turn_min_sog_knots") }}+ kn, outside port zones), average heading change ',
         cast(round(avg_heading_change, 1) as string),
         ' degrees'
     )                                       as description,
@@ -31,5 +31,4 @@ select
     last_seen                               as last_position_timestamp,
     current_timestamp()                     as gold_processed_at
 from {{ ref('vessel_activity_summary') }}
-where sharp_turns > 10
-  and avg_speed_knots > 1   -- vessels swinging at anchor turn without going anywhere
+where sharp_turns > {{ var('erratic_min_sharp_turns') }}

@@ -8,7 +8,7 @@ select
     mmsi,
     partition_date as event_date,
     array_agg(
-        struct(event_timestamp, latitude, longitude, speed_over_ground, heading, port_name)
+        struct(event_timestamp, latitude, longitude, speed_over_ground, course_over_ground, heading, port_name)
         order by event_timestamp desc limit 1
     )[offset(0)] as last_ping
 from {{ ref('stg_vessel_positions') }}

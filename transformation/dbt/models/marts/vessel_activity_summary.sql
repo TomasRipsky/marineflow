@@ -57,7 +57,10 @@ daily as (
         round(max(heading_change_degrees), 3)                              as max_heading_change,
         countif(seconds_since_prev >= {{ var('min_ping_interval_seconds') }}
             and speed_change_knots >= {{ var('sudden_speed_change_knots') }}) as sudden_speed_changes,
-        countif(heading_change_degrees > {{ var('sharp_turn_degrees') }}) as sharp_turns,
+        countif(course_change_degrees > {{ var('sharp_turn_degrees') }}
+                and is_measurable_step
+                and speed_over_ground >= {{ var('sharp_turn_min_sog_knots') }}
+                and not coalesce(is_in_port_zone, false))                 as sharp_turns,
 
         countif(seconds_since_prev > 30 * 60)                              as ais_gaps_30min,
         countif(seconds_since_prev >= {{ var('ais_gap_minutes') }} * 60)   as ais_gaps,

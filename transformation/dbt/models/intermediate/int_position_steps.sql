@@ -19,6 +19,7 @@ with positions as (
         port_country,
         is_in_port_zone,
         speed_over_ground,
+        course_over_ground,
         heading,
         navigational_status,
         destination_clean,
@@ -34,7 +35,7 @@ with positions as (
 ),
 
 pings as (
-    select mmsi, event_timestamp, latitude, longitude, speed_over_ground, heading, port_name, false as is_seed
+    select mmsi, event_timestamp, latitude, longitude, speed_over_ground, course_over_ground, heading, port_name, false as is_seed
     from positions
     {% if is_incremental() %}
     union all
@@ -44,6 +45,7 @@ pings as (
         ping.latitude,
         ping.longitude,
         ping.speed_over_ground,
+        ping.course_over_ground,
         ping.heading,
         ping.port_name,
         true as is_seed
@@ -66,6 +68,7 @@ with_previous as (
         lag(latitude)          over vessel_track as prev_latitude,
         lag(longitude)         over vessel_track as prev_longitude,
         lag(speed_over_ground) over vessel_track as prev_speed_over_ground,
+        lag(course_over_ground) over vessel_track as prev_course_over_ground,
         lag(heading)           over vessel_track as prev_heading,
         lag(port_name)         over vessel_track as prev_port_name
     from pings
@@ -85,7 +88,8 @@ measured as (
             st_geogpoint(p.longitude, p.latitude)
         )                                                                                 as distance_m,
         abs(p.speed_over_ground - w.prev_speed_over_ground)                               as speed_change_knots,
-        {{ angle_difference('p.heading', 'w.prev_heading') }}                             as heading_change_degrees
+        {{ angle_difference('p.heading', 'w.prev_heading') }}                             as heading_change_degrees,
+        {{ angle_difference('p.course_over_ground', 'w.prev_course_over_ground') }}       as course_change_degrees
     from positions p
     join with_previous w using (mmsi, event_timestamp)
     where not w.is_seed

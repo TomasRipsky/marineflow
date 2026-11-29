@@ -14,7 +14,7 @@ models:
   - name: int_position_steps
     description: >
       Every staged position with the vessel's previous ping, the seconds and geodesic metres since it, the SOG and
-      heading change, and the calculated speed. The previous ping is found across runs and days (through
+      heading and course changes, and the calculated speed. The previous ping is found across runs and days (through
       int_vessel_last_ping_daily), unlike the Silver deltas, which only see the same micro-batch. A step is
       measurable when the pings are at least min_ping_interval_seconds and min_jump_distance_m apart; a measurable
       step faster than position_jump_knots is a position jump. Incremental insert_overwrite of whole days

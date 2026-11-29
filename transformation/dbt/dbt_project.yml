@@ -24,6 +24,8 @@ vars:
 
   # Gold-only settings.
   sharp_turn_degrees: 45
+  sharp_turn_min_sog_knots: 5        # a turn counts as sharp only underway: harbour manoeuvres and swinging at anchor are not erratic
+  erratic_min_sharp_turns: 10        # sharp turns in a day for vessel_erratic_course (severity high above twice this)
   incremental_reprocess_days: 1      # closed days recomputed on every run (late Silver files, the day boundary)
   prev_ping_lookback_days: 30        # how far back a vessel's previous ping is looked up: the longest detectable AIS gap
   loiter_lookback_hours: 24

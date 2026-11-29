@@ -57,7 +57,7 @@ models:
       - {name: avg_heading_change, data_type: float64}
       - {name: max_heading_change, data_type: float64}
       - {name: sudden_speed_changes, data_type: int64}
-      - {name: sharp_turns, data_type: int64}
+      - {name: sharp_turns, data_type: int64, description: "Course-over-ground changes above sharp_turn_degrees between consecutive pings that form a measurable step (min_ping_interval_seconds and min_jump_distance_m apart, so GPS course noise between close pings does not count), made at sharp_turn_min_sog_knots or more, outside port zones (the track, not the bow heading, which double-ended ferries flip at each terminal)."}
       - {name: ais_gaps_30min, data_type: int64}
       - {name: ais_gaps, data_type: int64, description: "Silences of at least ais_gap_minutes before a ping of this day."}
       - name: max_ais_gap_minutes
@@ -124,7 +124,11 @@ models:
 
   - name: vessel_erratic_course
     description: >
-      Vessel-days with more than 10 heading changes above sharp_turn_degrees while averaging over 1 kn.
+      Vessel-days with more than erratic_min_sharp_turns course changes above sharp_turn_degrees made underway
+      (speed_over_ground at least sharp_turn_min_sog_knots) and outside port zones, so harbour manoeuvres of ferries,
+      tugs and pilot boats, and vessels swinging at anchor, do not count. It is a behaviour indicator, not an accusation:
+      ferries and fast craft working outside the 15 modelled port zones (archipelagos, straits) still appear, and
+      only a real port catalogue would separate them.
       Grain: (mmsi, date_day). Rebuilt from vessel_activity_summary on every run (small).
     columns:
       - name: alert_id
@@ -146,7 +150,7 @@ models:
         data_type: int64
         tests:
           - dbt_utils.expression_is_true:
-              expression: "> 10"
+              expression: "> {{ var('erratic_min_sharp_turns') }}"
               name: erratic_sharp_turns_above_threshold
       - {name: avg_heading_change, data_type: float64}
       - {name: description, data_type: string}

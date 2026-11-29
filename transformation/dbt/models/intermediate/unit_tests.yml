@@ -22,7 +22,7 @@ unit_tests:
             select '211000001' as mmsi, 'A' as vessel_name, 'DE' as flag_country, 'cargo' as vessel_type_normalized,
                    10.0 as latitude, 20.0 as longitude, 'x' as ocean_region, cast(null as string) as port_name,
                    cast(null as string) as port_country, false as is_in_port_zone, 10.0 as speed_over_ground,
-                   90 as heading, cast(null as string) as navigational_status, cast(null as string) as destination_clean,
+                   90.0 as course_over_ground, 90 as heading, cast(null as string) as navigational_status, cast(null as string) as destination_clean,
                    cast([] as array<string>) as dq_flags, timestamp '2026-11-10 00:00:00' as event_timestamp,
                    date '2026-11-10' as partition_date, 'aisstream_live' as _source_system, 'v2' as _pipeline_version
           )
@@ -37,10 +37,10 @@ unit_tests:
         rows: |
           select '211000001' as mmsi, date '2026-11-02' as event_date,
                  struct(timestamp '2026-11-02 12:00:00' as event_timestamp, 10.0 as latitude, 20.0 as longitude,
-                        10.0 as speed_over_ground, 90 as heading, cast(null as string) as port_name) as last_ping
+                        10.0 as speed_over_ground, 90.0 as course_over_ground, 90 as heading, cast(null as string) as port_name) as last_ping
           union all
           select '211000002', date '2026-09-01',
-                 struct(timestamp '2026-09-01 12:00:00', 10.0, 20.0, 10.0, 90, cast(null as string))
+                 struct(timestamp '2026-09-01 12:00:00', 10.0, 20.0, 10.0, 90.0, 90, cast(null as string))
     expect:
       rows:
         - {mmsi: "211000001", event_timestamp: "2026-11-10 00:00:00", seconds_since_prev: 648000, is_measurable_step: false, is_position_jump: false}
