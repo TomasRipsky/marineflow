@@ -23,4 +23,3 @@ SHARED_WITH_DBT = (
 
 # Hot path only: one global limit, because the hot path has no vessel type to look a limit up by.
 HOT_MAX_SPEED_KNOTS = 35.0
-HOT_SPOOFING_SPEED_CHANGE_KNOTS = 5.0   # an over-limit speed together with this SOG change -> GPS_SPOOFING

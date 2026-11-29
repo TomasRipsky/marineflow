@@ -6,16 +6,21 @@ vessel that reports every few seconds is still measured over a meaningful interv
 under MIN_JUMP_DISTANCE_M are GPS jitter (no speed). A calculated speed above POSITION_JUMP_KNOTS is
 a position jump, which is bad data: it raises nothing, and the new ping becomes the reference.
 
-Alerts: GPS_SPOOFING and IMPOSSIBLE_SPEED (calculated speed over the hot path limit, with or without
-an SOG change), SUDDEN_ACCELERATION (SOG change alone) and AIS_GAP (no ping for AIS_GAP_MINUTES,
-raised by the state timeout without waiting for the vessel to reappear).
+Alerts, named like their gold counterparts in vessel_speed_anomalies:
+- SPEED_MISMATCH: calculated speed over the hot path limit, and the reported SOG disagrees with it by at
+  least SUDDEN_SPEED_CHANGE_KNOTS.
+- OVER_SPEED_LIMIT: calculated speed over the limit, consistent with the reported SOG.
+- SUDDEN_SPEED_CHANGE: the reported SOG changed by at least SUDDEN_SPEED_CHANGE_KNOTS and the calculated
+  speed of the previous interval changed as much. A reported jump the track does not confirm is a
+  transponder reading error and raises nothing.
+- AIS_GAP: no ping for AIS_GAP_MINUTES, raised by the state timeout without waiting for the vessel to
+  reappear.
 """
 import math
 from collections import namedtuple
 
 from marineflow.reference import ais
-from marineflow.reference.detection import (AIS_GAP_MINUTES, HOT_MAX_SPEED_KNOTS,
-                                            HOT_SPOOFING_SPEED_CHANGE_KNOTS, MIN_JUMP_DISTANCE_M,
+from marineflow.reference.detection import (AIS_GAP_MINUTES, HOT_MAX_SPEED_KNOTS, MIN_JUMP_DISTANCE_M,
                                             MIN_PING_INTERVAL_SECONDS, POSITION_JUMP_KNOTS,
                                             SUDDEN_SPEED_CHANGE_KNOTS)
 
@@ -26,7 +31,7 @@ GAP_TIMEOUT_MS = AIS_GAP_MINUTES * 60 * 1000
 OUTPUT_FIELDS = ("mmsi", "alert_type", "severity", "description", "latitude", "longitude", "detected_at")
 
 # Spark hands the state back as a plain tuple in state_schema() order.
-VesselState = namedtuple("VesselState", ["last_lat", "last_lon", "last_sog", "last_time_utc"])
+VesselState = namedtuple("VesselState", ["last_lat", "last_lon", "last_sog", "last_calc_speed", "last_time_utc"])
 
 
 def source_schema():
@@ -44,7 +49,7 @@ def source_schema():
 def state_schema():
     from pyspark.sql.types import DoubleType, StringType, StructField, StructType
 
-    doubles = [StructField(name, DoubleType(), True) for name in VesselState._fields[:3]]
+    doubles = [StructField(name, DoubleType(), True) for name in VesselState._fields[:4]]
     return StructType(doubles + [StructField("last_time_utc", StringType(), True)])
 
 
@@ -70,12 +75,14 @@ def clean_sog(value):
     return float(value)
 
 
-def classify(calc_speed, speed_change):
+def classify(calc_speed, sog, speed_change, prev_calc_speed):
     """Alert type for a measured interval, or None."""
     if calc_speed > HOT_MAX_SPEED_KNOTS:
-        return "GPS_SPOOFING" if speed_change > HOT_SPOOFING_SPEED_CHANGE_KNOTS else "IMPOSSIBLE_SPEED"
-    if speed_change > SUDDEN_SPEED_CHANGE_KNOTS:
-        return "SUDDEN_ACCELERATION"
+        mismatch = sog is not None and abs(calc_speed - sog) >= SUDDEN_SPEED_CHANGE_KNOTS
+        return "SPEED_MISMATCH" if mismatch else "OVER_SPEED_LIMIT"
+    confirmed = prev_calc_speed is not None and abs(calc_speed - prev_calc_speed) >= SUDDEN_SPEED_CHANGE_KNOTS
+    if speed_change >= SUDDEN_SPEED_CHANGE_KNOTS and confirmed:
+        return "SUDDEN_SPEED_CHANGE"
     return None
 
 
@@ -94,7 +101,8 @@ def compare(prev, lat, lon, sog, seconds):
         return Measurement(None, True, calc_speed, 0.0)
     # An unknown SOG on either side is no evidence of a speed change.
     speed_change = abs(sog - prev.last_sog) if sog is not None and prev.last_sog is not None else 0.0
-    return Measurement(classify(calc_speed, speed_change), True, calc_speed, speed_change)
+    prev_calc_speed = None if prev.last_calc_speed != prev.last_calc_speed else prev.last_calc_speed
+    return Measurement(classify(calc_speed, sog, speed_change, prev_calc_speed), True, calc_speed, speed_change)
 
 
 def _alert(mmsi, alert_type, severity, description, lat, lon, now_iso):
@@ -110,7 +118,7 @@ def _gap_alert(mmsi, prev, now_iso):
 def _speed_alert(mmsi, measured, lat, lon, sog, now_iso):
     description = "calculated_speed={:.1f}kn reported_sog={}kn speed_change={:.1f}kn".format(
         measured.calc_speed, sog, measured.speed_change)
-    severity = "medium" if measured.alert_type == "SUDDEN_ACCELERATION" else "high"
+    severity = "medium" if measured.alert_type == "SUDDEN_SPEED_CHANGE" else "high"
     return _alert(mmsi, measured.alert_type, severity, description, lat, lon, now_iso)
 
 
@@ -142,6 +150,7 @@ def process_vessel(key, pdf_iter, state):
                 current = pd.Timestamp(ts)
             except (ValueError, TypeError):
                 continue
+            calc_speed = None
             if state.exists:
                 prev = VesselState(*state.get)
                 seconds = (current - pd.Timestamp(prev.last_time_utc)).total_seconds()
@@ -150,7 +159,8 @@ def process_vessel(key, pdf_iter, state):
                     alerts.append(_speed_alert(mmsi, measured, lat, lon, sog, now_iso))
                 if not measured.replaces_reference:
                     continue
-            state.update(VesselState(lat, lon, sog, ts))
+                calc_speed = measured.calc_speed if measured.calc_speed <= POSITION_JUMP_KNOTS else None
+            state.update(VesselState(lat, lon, sog, calc_speed, ts))
 
     if state.exists:
         state.setTimeoutDuration(GAP_TIMEOUT_MS)

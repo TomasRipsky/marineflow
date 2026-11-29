@@ -560,15 +560,15 @@
                   {
                     "type": "value",
                     "options": {
-                      "GPS_SPOOFING": {
+                      "SPEED_MISMATCH": {
                         "color": "dark-red",
                         "index": 0
                       },
-                      "IMPOSSIBLE_SPEED": {
+                      "OVER_SPEED_LIMIT": {
                         "color": "red",
                         "index": 1
                       },
-                      "SUDDEN_ACCELERATION": {
+                      "SUDDEN_SPEED_CHANGE": {
                         "color": "orange",
                         "index": 2
                       },

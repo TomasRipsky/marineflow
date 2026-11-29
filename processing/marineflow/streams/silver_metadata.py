@@ -10,13 +10,14 @@ SPARK_CONF = {}
 
 
 def start(spark, cfg):
+    writer = lake.writer_id(NAME, cfg.checkpoints.silver_metadata)
     lake.require_delta_or_empty(spark, cfg.paths.silver_metadata)
     source = kafka.read_stream(spark, cfg.kafka, cfg.topics.metadata_bronze, cfg.rates.silver_metadata)
     rows = kafka.parse_json(source, metadata.bronze_schema())
 
     def process(df, batch_id, epoch_id):
         def write(silver):
-            lake.append(silver, cfg.paths.silver_metadata, metadata.PARTITION_COLS, NAME, epoch_id)
+            lake.append(silver, cfg.paths.silver_metadata, metadata.PARTITION_COLS, writer, epoch_id)
         return {"rows_written": write_counted(metadata.to_silver(df, batch_id), write)}
 
     return start_foreach_batch(rows, NAME, foreach_batch(NAME, process), cfg.checkpoints.silver_metadata)

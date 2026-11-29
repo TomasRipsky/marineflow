@@ -335,9 +335,9 @@ def live():
                                    "config": {"blur": 12, "radius": 5, "weight": {"fixed": 1, "min": 0, "max": 1}}}]}})
 
     severity = [{"type": "value", "options": {"high": {"color": "red", "index": 0}, "medium": {"color": "orange", "index": 1}}}]
-    kinds = [{"type": "value", "options": {"GPS_SPOOFING": {"color": "dark-red", "index": 0},
-                                            "IMPOSSIBLE_SPEED": {"color": "red", "index": 1},
-                                            "SUDDEN_ACCELERATION": {"color": "orange", "index": 2},
+    kinds = [{"type": "value", "options": {"SPEED_MISMATCH": {"color": "dark-red", "index": 0},
+                                            "OVER_SPEED_LIMIT": {"color": "red", "index": 1},
+                                            "SUDDEN_SPEED_CHANGE": {"color": "orange", "index": 2},
                                             "AIS_GAP": {"color": "yellow", "index": 3}}}]
     d.add({"type": "table", "title": "Latest alerts", "datasource": KAFKA,
            "description": "The 8 newest alerts raised by the hot path.",

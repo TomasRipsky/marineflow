@@ -7,8 +7,9 @@
    baked into the image.
 2. The hot path (applyInPandasWithState with the real GroupState) over a synthetic `rate` stream:
    four vessels ping every 60 s of event time and move 0.67 nm per ping (40 kn, over the 35 kn
-   limit and under the 60 kn jump threshold); every fifth ping has SOG 102.3. Expected:
-   IMPOSSIBLE_SPEED alerts only.
+   limit and under the 60 kn jump threshold) while reporting SOG 10, and every fifth ping has SOG 102.3
+   ("not available"). Expected: SPEED_MISMATCH (the SOG contradicts the track) and OVER_SPEED_LIMIT (no
+   SOG to contradict it) only.
 
 Run from the repo root inside the project's Spark image (Python 3.8, the pinned pandas/pyarrow):
 
@@ -120,8 +121,8 @@ def hot_path(spark):
         fail("the hot path query crashed: {}".format(error))
     counts = {r["alert_type"]: r["n"] for r in
               spark.sql("SELECT alert_type, COUNT(*) AS n FROM alerts GROUP BY alert_type").collect()}
-    if set(counts) != {"IMPOSSIBLE_SPEED"}:
-        fail("expected only IMPOSSIBLE_SPEED, got {}".format(counts))
+    if set(counts) != {"SPEED_MISMATCH", "OVER_SPEED_LIMIT"}:
+        fail("expected only SPEED_MISMATCH and OVER_SPEED_LIMIT, got {}".format(counts))
     print("OK: hot path on real GroupState, alerts {}".format(counts))
 
 

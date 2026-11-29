@@ -1,4 +1,5 @@
 """The lake: Delta tables on GCS (or any Hadoop path), partitioned like the Hive layout they replace."""
+import hashlib
 import re
 from typing import List, Optional, Sequence
 
@@ -6,13 +7,16 @@ DELTA_LOG = "_delta_log"
 _PARTITION_DATE = re.compile(r"/partition_date=(\d{4}-\d{2}-\d{2})/")
 
 
+def writer_id(stream: str, checkpoint: str) -> str:
+    """Delta txnAppId of a stream: its name plus a hash of its checkpoint location. A new checkpoint
+    restarts the epochs at 0, so it must also be a new writer, or its batches would be skipped as replays."""
+    return "{}-{}".format(stream, hashlib.sha1(checkpoint.encode("utf-8")).hexdigest()[:12])
+
+
 def append(df, path: str, partition_cols: Sequence[str], app_id: str, version: int) -> None:
     """Append one micro-batch exactly once: Delta records (app_id, version) in the same commit and
     skips a later write whose version is not higher, so a batch replayed after a crash adds nothing.
-
-    app_id is the stream name and version the foreachBatch epoch id. A new checkpoint restarts the
-    epochs at 0, so it needs an empty table (or another app_id), or its batches are skipped as replays.
-    """
+    app_id comes from writer_id() and version is the foreachBatch epoch id."""
     (df.write.format("delta").mode("append").partitionBy(*partition_cols)
      .option("txnAppId", app_id).option("txnVersion", version)
      .save(path))

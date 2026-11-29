@@ -13,6 +13,7 @@ SPARK_CONF = {}
 
 
 def start(spark, cfg):
+    writer = lake.writer_id(NAME, cfg.checkpoints.bronze_positions)
     paths = cfg.paths
     for path in (paths.bronze_positions, paths.bronze_positions_rejected):
         lake.require_delta_or_empty(spark, path)
@@ -23,11 +24,11 @@ def start(spark, cfg):
         accepted, rejected = positions.to_bronze(df, batch_id, cfg.pipeline_version, paths.bronze_positions)
 
         def publish(rows):
-            lake.append(rows, paths.bronze_positions, positions.PARTITION_COLS, NAME, epoch_id)
+            lake.append(rows, paths.bronze_positions, positions.PARTITION_COLS, writer, epoch_id)
             kafka.write_batch(rows, cfg.kafka, cfg.topics.positions_bronze, key_col="MMSI")
 
         def quarantine(rows):
-            lake.append(rows, paths.bronze_positions_rejected, positions.REJECT_PARTITION_COLS, NAME, epoch_id)
+            lake.append(rows, paths.bronze_positions_rejected, positions.REJECT_PARTITION_COLS, writer, epoch_id)
 
         return {"rows_written": write_counted(accepted, publish),
                 "rows_rejected": write_counted(rejected, quarantine)}

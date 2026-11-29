@@ -140,3 +140,10 @@ def test_paths_and_tables_agree():
     cfg = SimpleNamespace(paths=config.load({"GCS_BUCKET": "b"}).paths)
     assert set(maintenance.BRONZE_PARTITIONS) <= set(maintenance.tables(cfg))
     assert len(maintenance.tables(cfg)) == 6
+
+
+def test_writer_id_changes_with_the_checkpoint():
+    first = lake.writer_id("silver_positions", "gs://b/checkpoints/silver_positions_v2")
+    assert first == lake.writer_id("silver_positions", "gs://b/checkpoints/silver_positions_v2")
+    assert first != lake.writer_id("silver_positions", "gs://b/checkpoints/silver_positions_v3")
+    assert first.startswith("silver_positions-")

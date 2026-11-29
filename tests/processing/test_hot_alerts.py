@@ -21,7 +21,7 @@ def north_nm(nm):
 
 def run(pings, state=None):
     """pings: (seconds after T0, lat, lon, sog), each in its own micro-batch. Returns (alert types, state)."""
-    state = state or FakeState()
+    state = state or FakeState(fields=alerts.VesselState._fields)
     raised = []
     for seconds, lat, lon, sog in pings:
         frame = pd.DataFrame([{"MMSI": MMSI, "Latitude": lat, "Longitude": lon, "Sog": sog, "time_utc": at(seconds)}])
@@ -43,13 +43,21 @@ def test_pings_closer_than_the_minimum_interval_are_not_measured():
     assert alerts.VesselState(*state.value).last_time_utc == at(0)  # the reference ping stays
 
 
-def test_close_pings_are_measured_against_the_reference_once_far_enough_apart():
+def test_reported_sog_jump_the_track_does_not_confirm_raises_nothing():
+    # SOG goes 5 -> 20 kn while the vessel does not move: a transponder reading error.
     raised, _ = run([(0, 10.0, 10.0, 5.0), (10, 10.0, 10.0, 5.0), (40, 10.0, 10.0, 20.0)])
-    assert raised == ["SUDDEN_ACCELERATION"]
+    assert raised == []
+
+
+def test_sudden_speed_change_confirmed_by_the_track():
+    # 2.5 nm in 30 min (5 kn), then 10 nm in 30 min (20 kn), and the reported SOG follows.
+    raised, _ = run([(0, 10.0, 10.0, 5.0), (1800, 10.0 + north_nm(2.5), 10.0, 5.0),
+                     (3600, 10.0 + north_nm(12.5), 10.0, 20.0)])
+    assert raised == ["SUDDEN_SPEED_CHANGE"]
 
 
 def test_jitter_below_the_minimum_distance_is_no_speed():
-    reference = alerts.VesselState(10.0, 10.0, 10.0, at(0))
+    reference = alerts.VesselState(10.0, 10.0, 10.0, None, at(0))
     jitter = alerts.compare(reference, 10.0 + north_nm(50 / 1852), 10.0, 10.0, 30)
     moved = alerts.compare(reference, 10.0 + north_nm(150 / 1852), 10.0, 10.0, 30)
     assert jitter.calc_speed == 0.0
@@ -63,15 +71,15 @@ def test_position_jump_is_bad_data_not_an_alert():
     assert alerts.VesselState(*state.value).last_time_utc == at(1800)
 
 
-def test_over_limit_speed_is_impossible_speed():
+def test_over_limit_speed_consistent_with_the_reported_sog():
     # 20 nm in 30 min = 40 kn: over the 35 kn hot limit, under the 60 kn jump threshold.
-    raised, _ = run([(0, 10.0, 10.0, 10.0), (1800, 10.0 + north_nm(20), 10.0, 12.0)])
-    assert raised == ["IMPOSSIBLE_SPEED"]
+    raised, _ = run([(0, 10.0, 10.0, 38.0), (1800, 10.0 + north_nm(20), 10.0, 38.0)])
+    assert raised == ["OVER_SPEED_LIMIT"]
 
 
-def test_over_limit_speed_with_sog_change_is_spoofing():
-    raised, _ = run([(0, 10.0, 10.0, 8.0), (1800, 10.0 + north_nm(20), 10.0, 20.0)])
-    assert raised == ["GPS_SPOOFING"]
+def test_over_limit_speed_the_reported_sog_contradicts_is_a_mismatch():
+    raised, _ = run([(0, 10.0, 10.0, 12.0), (1800, 10.0 + north_nm(20), 10.0, 12.0)])
+    assert raised == ["SPEED_MISMATCH"]
 
 
 def test_unknown_sog_is_no_speed_change():
@@ -88,7 +96,7 @@ def test_out_of_order_ping_keeps_the_reference():
 def test_gap_alert_on_timeout():
     _, state = run([(0, 10.0, 10.0, 5.0)])
     assert state.timeout_ms == AIS_GAP_MINUTES * 60 * 1000
-    timed_out = FakeState(has_timed_out=True)
+    timed_out = FakeState(has_timed_out=True, fields=alerts.VesselState._fields)
     timed_out.exists, timed_out.value = True, state.value
     frame = next(alerts.process_vessel((MMSI,), iter([]), timed_out))
     assert frame["alert_type"].tolist() == ["AIS_GAP"]

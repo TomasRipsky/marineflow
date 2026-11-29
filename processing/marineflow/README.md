@@ -18,7 +18,7 @@ A stream stops cleanly between micro-batches when `${STOP_MARKER_DIR:-/opt/spark
 Bronze, the two Bronze `_rejected` tables and Silver are Delta tables, at the paths and with the partition columns
 the Parquet datasets had (design section 10). BigQuery reads them as BigLake tables, through the Delta log.
 
-- **Exactly-once writes.** Every `foreachBatch` append carries `txnAppId=<stream>` and `txnVersion=<epoch id>`, and
+- **Exactly-once writes.** Every `foreachBatch` append carries `txnAppId=<stream>-<checkpoint hash>` and `txnVersion=<epoch id>`, and
   Delta skips a write whose version it has already committed, so a batch replayed after a crash adds nothing. The
   Bronze -> Kafka write stays at-least-once. A new checkpoint restarts the epochs at 0, so it needs an empty table.
 - **Backfill** replaces the `partition_date` partitions it rebuilds, in one commit, and leaves the others alone:

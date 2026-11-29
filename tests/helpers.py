@@ -75,8 +75,9 @@ class FakeState:
     """Stand-in for Spark's GroupState. Like the real one, it stores and returns a plain tuple
     in state-schema order (not an object with attributes)."""
 
-    def __init__(self, has_timed_out=False):
+    def __init__(self, has_timed_out=False, fields=None):
         self.hasTimedOut = has_timed_out
+        self.fields = fields
         self.exists, self.value, self.timeout_ms = False, None, None
 
     @property
@@ -84,7 +85,7 @@ class FakeState:
         return self.value
 
     def update(self, row):
-        assert len(row) == len(state_schema_fields()), "state must match get_state_schema()"
+        assert len(row) == len(self.fields or state_schema_fields()), "state must match the state schema"
         self.exists, self.value = True, tuple(row)
 
     def setTimeoutDuration(self, ms):

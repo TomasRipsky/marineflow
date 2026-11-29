@@ -87,13 +87,15 @@ class DbtModelsTest(unittest.TestCase):
         self.assertTrue(marts["+contract"]["enforced"])
         self.assertEqual(marts["+on_schema_change"], "append_new_columns")
 
-    def test_risk_score_weights_come_from_vars_and_exclude_position_jumps(self):
+    def test_risk_score_weights_come_from_vars_and_count_only_vessel_behaviour(self):
         sql = (MARTS / "vessel_risk_score.sql").read_text()
         weights = yaml.safe_load((DBT_DIR / "dbt_project.yml").read_text())["vars"]["risk_weights"]
         for name in weights:
             with self.subTest(weight=name):
                 self.assertIn(f"w.{name}", sql)
-        self.assertIn("anomaly_type != 'POSITION_JUMP'", sql)
+        self.assertIn("anomaly_type in ('SPEED_MISMATCH', 'OVER_TYPE_LIMIT', 'SUDDEN_SPEED_CHANGE')", sql)
+        self.assertNotIn("POSITION_JUMP", sql)
+        self.assertNotIn("SOG_GLITCH", sql)
         self.assertIn("least(risk_points, 100)", sql)
 
     def test_detector_thresholds_are_dbt_vars(self):
