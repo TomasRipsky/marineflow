@@ -10,7 +10,9 @@ def new_batch_id():
 
 
 def foreach_batch(stream, process):
-    """Turn process(df, batch_id) -> {count name: value} into a foreachBatch callback.
+    """Turn process(df, batch_id, epoch_id) -> {count name: value} into a foreachBatch callback.
+
+    batch_id is a fresh lineage id; epoch_id is Spark's, stable across a replay (the Delta txnVersion).
 
     The input is cached for the length of the batch, because each output re-reads it.
     """
@@ -26,7 +28,7 @@ def foreach_batch(stream, process):
                 return
             batch_id = new_batch_id()
             log.info("micro-batch started", stream=stream, epoch=epoch_id, batch_id=batch_id, rows_read=rows_read)
-            counts = process(df, batch_id)
+            counts = process(df, batch_id, epoch_id)
             log.info("micro-batch complete", stream=stream, epoch=epoch_id, batch_id=batch_id, rows_read=rows_read,
                      duration_ms=int((time.monotonic() - started) * 1000), **counts)
         finally:
