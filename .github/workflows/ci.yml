@@ -24,8 +24,17 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
+      # The package's transforms run on a local SparkSession (tests marked `spark`).
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install test dependencies
         run: pip install -r requirements-dev.txt
+
+      - name: Check the processing package stays Python 3.8 compatible
+        run: vermin -t=3.8- --no-tips --violations processing/marineflow
 
       - name: Byte-compile the sources
         run: python -m compileall -q processing ingestion orchestration monitoring site tests
@@ -33,7 +42,7 @@ jobs:
       - name: Check the screenshot script syntax
         run: node --check site/tools/capture_shots.mjs
 
-      - name: Run tests
+      - name: Run tests (Spark ones included)
         run: python -m pytest -q
 
   dbt:
