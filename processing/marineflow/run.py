@@ -42,7 +42,7 @@ def _use_package_imports():
 
 def parse_args(argv, stream_names, backfill_names):
     if argv[:1] == ["backfill"]:
-        parser = argparse.ArgumentParser(prog="run.py backfill", description="Rebuild Silver from Bronze Parquet.")
+        parser = argparse.ArgumentParser(prog="run.py backfill", description="Rebuild Silver from Bronze.")
         parser.add_argument("stream", choices=sorted(backfill_names))
         parser.add_argument("--date", default=None, help="one partition_date, YYYY-MM-DD (default: all of Bronze)")
         args = parser.parse_args(argv[1:])
