@@ -1,7 +1,10 @@
 """Smoke test of the new package (processing/marineflow) on real Spark, no Kafka, no GCP.
 
 1. `run.py backfill silver_positions` through spark-submit, exactly as a container runs it, over a
-   local Bronze dataset written for the occasion (OUTPUT_ROOT/CHECKPOINT_ROOT point at a temp dir).
+   local Bronze Delta table written for the occasion (OUTPUT_ROOT/CHECKPOINT_ROOT point at a temp dir);
+   the Silver Delta table is read back, the backfill is re-run (same row count), then
+   `run.py maintain --once` runs one OPTIMIZE/VACUUM cycle over the lake. The Delta jars are the ones
+   baked into the image.
 2. The hot path (applyInPandasWithState with the real GroupState) over a synthetic `rate` stream:
    four vessels ping every 60 s of event time and move 0.67 nm per ping (40 kn, over the 35 kn
    limit and under the 60 kn jump threshold); every fifth ping has SOG 102.3. Expected:
@@ -16,7 +19,8 @@ Run from the repo root inside the project's Spark image (Python 3.8, the pinned 
       marineflow-spark:3.5.0 \
       -c "python3 /smoke/marineflow_package_smoke.py"
 
-or, without Docker, with Java and pyspark==3.5.0 installed: `python tests/smoke/marineflow_package_smoke.py`.
+or, without Docker, with Java, pyspark==3.5.0, delta-spark==3.2.0 and the Delta jars on Spark's classpath:
+`python tests/smoke/marineflow_package_smoke.py`.
 """
 import os
 import subprocess
@@ -35,7 +39,8 @@ from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
 
 from marineflow import config  # noqa: E402
-from marineflow.io import gcs  # noqa: E402
+from marineflow.io import lake  # noqa: E402
+from marineflow.spark import DELTA_CONF  # noqa: E402
 from marineflow.transforms.silver import positions as silver_positions  # noqa: E402
 
 RUN_SECONDS = 30
@@ -62,19 +67,32 @@ def backfill_through_run_py(spark, root):
              "TrueHeading": h, "NavigationalStatus": 0, "time_utc": t0 + timedelta(minutes=i),
              "ingestion_timestamp": t0, "_batch_id": "b"} for i, h in enumerate((359, 1, 3))]
     bronze = spark.createDataFrame(rows, silver_positions.bronze_schema())
-    gcs.append_parquet(bronze.withColumn("partition_date", F.to_date("time_utc")), cfg.paths.bronze_positions,
-                       ["partition_date"])
+    lake.append(bronze.withColumn("partition_date", F.to_date("time_utc")), cfg.paths.bronze_positions,
+                ["partition_date"], "smoke", 0)
 
-    command = [spark_submit(), "--master", "local[1]", str(PROCESSING / "marineflow" / "run.py"),
-               "backfill", "silver_positions", "--date", "2026-11-01"]
-    result = subprocess.run(command, env=env, capture_output=True, text=True)
-    if result.returncode != 0:
-        fail("run.py backfill exited {}:\n{}".format(result.returncode, result.stderr[-3000:]))
-    silver = spark.read.parquet(cfg.paths.silver_positions).orderBy("event_timestamp").collect()
+    def run_py(*args):
+        command = [spark_submit(), "--master", "local[1]", str(PROCESSING / "marineflow" / "run.py")] + list(args)
+        result = subprocess.run(command, env=dict(env, STOP_MARKER_DIR=str(root / "run")), capture_output=True,
+                                text=True)
+        if result.returncode != 0:
+            fail("run.py {} exited {}:\n{}".format(" ".join(args), result.returncode, result.stderr[-3000:]))
+
+    run_py("backfill", "silver_positions", "--date", "2026-11-01")
+    silver = lake.read(spark, cfg.paths.silver_positions).orderBy("event_timestamp").collect()
     changes = [r.heading_change_degrees for r in silver]
     if changes != [None, 2.0, 2.0]:
         fail("unexpected heading changes {}".format(changes))
-    print("OK: run.py backfill wrote {} Silver rows, heading 359 -> 1 is 2 degrees".format(len(silver)))
+    print("OK: run.py backfill wrote {} Silver rows to Delta, heading 359 -> 1 is 2 degrees".format(len(silver)))
+
+    run_py("backfill", "silver_positions", "--date", "2026-11-01")
+    if lake.read(spark, cfg.paths.silver_positions).count() != len(silver):
+        fail("re-running the backfill changed the Silver row count")
+    print("OK: re-running the backfill keeps {} rows".format(len(silver)))
+
+    run_py("maintain", "--once")
+    if not (root / "run" / "lake_maintenance.state").exists():
+        fail("run.py maintain --once left no VACUUM state")
+    print("OK: run.py maintain --once optimized and vacuumed the lake")
 
 
 def hot_path(spark):
@@ -110,9 +128,12 @@ def hot_path(spark):
 def main():
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     os.environ["PYTHONPATH"] = str(PROCESSING)  # the Python workers unpickle marineflow functions
-    spark = (SparkSession.builder.master("local[2]").appName("marineflow-smoke")
-             .config("spark.sql.shuffle.partitions", "2").config("spark.ui.enabled", "false")
-             .config("spark.sql.session.timeZone", "UTC").getOrCreate())
+    builder = (SparkSession.builder.master("local[2]").appName("marineflow-smoke")
+               .config("spark.sql.shuffle.partitions", "2").config("spark.ui.enabled", "false")
+               .config("spark.sql.session.timeZone", "UTC"))
+    for key, value in DELTA_CONF.items():
+        builder = builder.config(key, value)
+    spark = builder.getOrCreate()
     spark.sparkContext.setLogLevel("ERROR")
     print("python {}".format(sys.version.split()[0]))
     try:

@@ -101,16 +101,22 @@ if str(PROCESSING_DIR) not in sys.path:
 
 
 def local_spark():
-    """A small local SparkSession (needs Java and pyspark). Workers run this interpreter."""
+    """A small local SparkSession with the package's Delta confs (needs Java, pyspark and delta-spark;
+    the Delta jar is fetched once from Maven into the Ivy cache). Workers run this interpreter."""
     import os
 
+    from delta import configure_spark_with_delta_pip
     from pyspark.sql import SparkSession
+
+    from marineflow.spark import DELTA_CONF
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
-    session = (SparkSession.builder.master("local[2]").appName("marineflow-tests")
+    builder = (SparkSession.builder.master("local[2]").appName("marineflow-tests")
                .config("spark.ui.enabled", "false")
                .config("spark.sql.session.timeZone", "UTC")
-               .config("spark.sql.shuffle.partitions", "2")
-               .getOrCreate())
+               .config("spark.sql.shuffle.partitions", "2"))
+    for key, value in DELTA_CONF.items():
+        builder = builder.config(key, value)
+    session = configure_spark_with_delta_pip(builder).getOrCreate()
     session.sparkContext.setLogLevel("ERROR")
     return session
 

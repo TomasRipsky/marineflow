@@ -13,6 +13,9 @@ Each stream is a Compose service under the profile `streams`, so a plain `docker
 | `bronze_metadata` | `stream-bronze-metadata` / `marineflow-stream-bronze-metadata` | `local[1]`, 512m | `checkpoints/bronze_metadata` (shared with the old job) |
 | `silver_metadata` | `stream-silver-metadata` / `marineflow-stream-silver-metadata` | `local[1]`, 512m | `checkpoints/silver_metadata_v2` |
 | `hot_alerts` | `stream-hot-alerts` / `marineflow-stream-hot-alerts` | `local[2]`, 1g | `hot_alerts_v2` on the Docker volume `hot-alerts-checkpoint-v2` |
+| `lake_maintenance` | `lake-maintenance` / `marineflow-lake-maintenance` | `local[1]`, 1g | none: `run.py maintain` (hourly OPTIMIZE, daily VACUUM), last VACUUM in `lake_maintenance.state` on the `stream-run` volume |
+
+`lake_maintenance` checks its stop marker between cycles, so a stop during an OPTIMIZE waits up to `STOP_TIMEOUT` and is then forced; that is safe, because an interrupted OPTIMIZE commits nothing.
 
 ```bash
 scripts/jobs.sh stop                         # the old jobs first

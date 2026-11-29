@@ -71,4 +71,4 @@ def test_bucket_not_needed_when_both_roots_are_overridden():
 
 def test_every_stream_has_requirements():
     from marineflow.streams import STREAMS
-    assert set(config.REQUIRED) == set(STREAMS)
+    assert set(config.REQUIRED) == set(STREAMS) | {config.LAKE_MAINTENANCE}

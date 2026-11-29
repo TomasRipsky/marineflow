@@ -17,6 +17,7 @@ COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
 PROMETHEUS = yaml.safe_load((ROOT / "monitoring" / "prometheus" / "prometheus.yml").read_text())
 
 STREAMS = re.search(r"ALL_STREAMS=\(([^)]*)\)", TEXT).group(1).split()
+MAINTENANCE = re.search(r"^MAINTENANCE=(\w+)", TEXT, re.M).group(1)
 # Design 5.4: master and driver memory per stream.
 SIZING = {"bronze_positions": ("local[2]", "1g"), "silver_positions": ("local[2]", "1g"),
           "bronze_metadata": ("local[1]", "512m"), "silver_metadata": ("local[1]", "512m"),
@@ -27,6 +28,8 @@ LABELS = {"bronze_positions": ("bronze", "positions"), "silver_positions": ("sil
 
 
 def service(stream):
+    if stream == MAINTENANCE:
+        return COMPOSE["services"]["lake-maintenance"]
     return COMPOSE["services"]["stream-" + stream.replace("_", "-")]
 
 
@@ -91,17 +94,24 @@ class StreamServicesTest(unittest.TestCase):
 
     def test_gcs_streams_use_the_flags_of_the_readme_template(self):
         template = re.search(r"docker exec -it marineflow-spark-bronze (/opt/spark/bin/spark-submit [^\n]+)", README).group(1)
-        expected = {f for f in flags(template) if not f.startswith(("--master", "--driver-memory"))}
+        expected = {f for f in flags(template) if not f.startswith(("--master", "--driver-memory", "--packages"))}
         for stream in STREAMS:
             if stream == "hot_alerts":
                 continue
             with self.subTest(stream=stream):
                 self.assertEqual(flags(command(stream)), expected)
 
-    def test_hot_alerts_gets_only_the_kafka_package_and_its_v2_checkpoint(self):
+    def test_no_service_downloads_packages_the_image_bakes_them(self):
+        dockerfile = (ROOT / "processing" / "Dockerfile").read_text()
+        for package in ("org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0", "io.delta:delta-spark_2.12:3.2.0"):
+            self.assertIn(package, dockerfile)
+        for name in STREAMS + [MAINTENANCE]:
+            with self.subTest(stream=name):
+                self.assertNotIn("--packages", command(name))
+
+    def test_hot_alerts_gets_no_gcs_jars_and_its_v2_checkpoint(self):
         hot = command("hot_alerts")
         self.assertNotIn("gcs-connector", hot)
-        self.assertIn("--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.0", hot)
         self.assertIn("spark.sql.streaming.metricsEnabled=true", hot)
         checkpoint = service("hot_alerts")["environment"]["HOT_ALERTS_CHECKPOINT_DIR"]
         self.assertTrue(checkpoint.endswith("/hot_alerts_v2"))
@@ -120,6 +130,28 @@ class StreamServicesTest(unittest.TestCase):
             with self.subTest(service=name):
                 self.assertNotIn("profiles", COMPOSE["services"][name])
                 self.assertEqual(COMPOSE["services"][name]["entrypoint"], ["/bin/sleep", "infinity"])
+
+
+class LakeMaintenanceTest(unittest.TestCase):
+    def test_it_runs_run_py_maintain_like_a_gcs_stream(self):
+        s = service(MAINTENANCE)
+        self.assertEqual(MAINTENANCE, "lake_maintenance")
+        self.assertEqual((s["profiles"], s["restart"], s["image"]), (["streams"], "unless-stopped", "marineflow-spark:3.5.0"))
+        self.assertEqual(s["container_name"], "marineflow-lake-maintenance")
+        self.assertEqual(s["environment"]["STREAM"], "maintain")
+        self.assertEqual(s["command"], service("bronze_positions")["command"])
+        self.assertTrue(any(v.endswith(":" + s["environment"]["STOP_MARKER_DIR"]) for v in s["volumes"]))
+
+    def test_streams_sh_starts_stops_and_reports_it(self):
+        self.assertIn('ALL_SERVICES=("${ALL_STREAMS[@]}" "$MAINTENANCE")', TEXT)
+        self.assertIn('if [ "$1" = "$MAINTENANCE" ]; then echo lake-maintenance', TEXT)
+        self.assertIn('echo "${ALL_SERVICES[@]}"', TEXT.split("streams_or_all()", 1)[1].split("\n", 1)[0])
+        self.assertIn('for stream in "${ALL_SERVICES[@]}"', TEXT.split("cmd_status()", 1)[1])
+        self.assertIn('[ "$1" != "$MAINTENANCE" ]', TEXT.split("old_job_alive()", 1)[1].split("\n", 1)[0])
+
+    def test_it_needs_no_prometheus_target(self):
+        jobs = {c["job_name"] for c in PROMETHEUS["scrape_configs"]}
+        self.assertNotIn("lake-maintenance", jobs)
 
 
 class StreamTargetsTest(unittest.TestCase):

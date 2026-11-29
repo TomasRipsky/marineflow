@@ -121,3 +121,25 @@ def test_sigterm_requests_a_clean_stop():
     finally:
         signal.signal(signal.SIGTERM, previous)
     assert shutdown.requested
+
+
+def test_parse_maintain_and_convert_args():
+    assert run.parse_args(["maintain"], STREAMS, BACKFILLS).once is False
+    assert run.parse_args(["maintain", "--once"], STREAMS, BACKFILLS).once is True
+    assert run.parse_args(["convert", "bronze"], STREAMS, BACKFILLS).mode == "convert"
+    with pytest.raises(SystemExit):
+        run.parse_args(["convert", "silver"], STREAMS, BACKFILLS)
+
+
+def test_maintenance_marker_at_startup_exits_0_before_spark(tmp_path, monkeypatch):
+    (tmp_path / "lake_maintenance.stop").touch()
+    monkeypatch.setenv("STOP_MARKER_DIR", str(tmp_path))
+    monkeypatch.setenv("GCS_BUCKET", "bucket")
+    monkeypatch.setattr(run, "_session", lambda *a: pytest.fail("a SparkSession must not be created"))
+    assert run.main(["maintain"]) == 0
+
+
+def test_wait_or_stop_returns_early_on_a_stop():
+    now = iter(range(10 ** 6))
+    assert run.wait_or_stop(100, lambda: True, poll=0, clock=lambda: next(now), sleep=lambda s: None)
+    assert not run.wait_or_stop(3, lambda: False, poll=0, clock=lambda: next(now), sleep=lambda s: None)

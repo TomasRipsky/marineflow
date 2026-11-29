@@ -2,6 +2,8 @@
 
     spark-submit <flags> /opt/spark/processing/marineflow/run.py <stream> [<stream> ...]
     spark-submit <flags> /opt/spark/processing/marineflow/run.py backfill silver_positions|silver_metadata [--date YYYY-MM-DD]
+    spark-submit <flags> /opt/spark/processing/marineflow/run.py maintain [--once]
+    spark-submit <flags> /opt/spark/processing/marineflow/run.py convert bronze
 
 with PYTHONPATH=/opt/spark/processing. One stream per process is the default; several names share
 one process (and one failure domain) only where memory is short.
@@ -11,6 +13,11 @@ Stopping: a stream stops cleanly, between two micro-batches, once the marker fil
 marker already exists at start-up is not started at all, so a container restarted after a clean
 stop exits again at once. Removing the marker is up to whoever created it. A failing query exits
 non-zero, so the container is restarted and resumes from its checkpoint.
+
+`maintain` runs the lake maintenance (maintenance/lake.py) every hour, or once with --once; it stops
+the same way, with the marker lake_maintenance.stop, between two cycles. `convert bronze` turns the
+Bronze Parquet tables into Delta tables in place, once (re-running it skips what is converted);
+run it with every Bronze writer stopped.
 """
 import argparse
 import os
@@ -21,6 +28,7 @@ from pathlib import Path
 
 POLL_SECONDS = 1.0
 DRAIN_TIMEOUT_SECONDS = 120.0
+MAINTENANCE_INTERVAL_SECONDS = 3600.0
 
 
 def _use_package_imports():
@@ -34,11 +42,21 @@ def _use_package_imports():
 
 def parse_args(argv, stream_names, backfill_names):
     if argv[:1] == ["backfill"]:
-        parser = argparse.ArgumentParser(prog="run.py backfill", description="Rebuild Silver from Bronze Parquet.")
+        parser = argparse.ArgumentParser(prog="run.py backfill", description="Rebuild Silver from Bronze.")
         parser.add_argument("stream", choices=sorted(backfill_names))
         parser.add_argument("--date", default=None, help="one partition_date, YYYY-MM-DD (default: all of Bronze)")
         args = parser.parse_args(argv[1:])
         return argparse.Namespace(mode="backfill", streams=[args.stream], date=args.date)
+    if argv[:1] == ["maintain"]:
+        parser = argparse.ArgumentParser(prog="run.py maintain", description="OPTIMIZE and VACUUM the Delta tables.")
+        parser.add_argument("--once", action="store_true", help="one cycle, then exit (default: every hour)")
+        args = parser.parse_args(argv[1:])
+        return argparse.Namespace(mode="maintain", streams=[], once=args.once)
+    if argv[:1] == ["convert"]:
+        parser = argparse.ArgumentParser(prog="run.py convert", description="Convert Parquet tables to Delta in place.")
+        parser.add_argument("layer", choices=["bronze"])
+        parser.parse_args(argv[1:])
+        return argparse.Namespace(mode="convert", streams=[])
     parser = argparse.ArgumentParser(prog="run.py", description="Run MarineFlow streams by name.")
     parser.add_argument("streams", nargs="+", choices=sorted(stream_names))
     args = parser.parse_args(argv)
@@ -88,13 +106,40 @@ def supervise(queries, should_stop, log, poll=POLL_SECONDS, stop=drain_and_stop)
                 del running[name]
 
 
+def wait_or_stop(seconds, should_stop, poll=POLL_SECONDS, clock=time.monotonic, sleep=time.sleep):
+    """Sleep up to `seconds`; return True as soon as a stop is requested."""
+    deadline = clock() + seconds
+    while clock() < deadline:
+        if should_stop():
+            return True
+        sleep(poll)
+    return should_stop()
+
+
+def maintain(spark, cfg, once, should_stop, log, interval=MAINTENANCE_INTERVAL_SECONDS):
+    from marineflow.config import LAKE_MAINTENANCE
+    from marineflow.maintenance import lake as maintenance
+
+    state = maintenance.VacuumState(os.path.join(cfg.stop_marker_dir, LAKE_MAINTENANCE + ".state"))
+    while True:
+        maintenance.run_cycle(spark, cfg, state, log)
+        log.info("maintenance cycle complete", once=once)
+        if once or wait_or_stop(interval, should_stop):
+            return
+
+
 def _session(names, cfg, streams):
     from marineflow.spark import build_session
 
     extra = {}
     for name in names:
         extra.update(streams[name].SPARK_CONF)
-    app_name = streams[names[0]].APP_NAME if len(names) == 1 else "MarineFlow-" + "-".join(names)
+    if not names:
+        app_name = "MarineFlow-Lake-Maintenance"
+    elif len(names) == 1:
+        app_name = streams[names[0]].APP_NAME
+    else:
+        app_name = "MarineFlow-" + "-".join(names)
     return build_session(app_name, cfg.spark_master, extra)
 
 
@@ -107,7 +152,7 @@ def main(argv=None):
     log = get_logger("run")
     args = parse_args(sys.argv[1:] if argv is None else argv, STREAMS, BACKFILLS)
     try:
-        config.validate(args.streams)
+        config.validate(args.streams or [config.LAKE_MAINTENANCE])
     except config.ConfigError as error:
         log.error(str(error))
         return 1
@@ -120,6 +165,9 @@ def main(argv=None):
         names = [n for n in args.streams if n not in stopped]
         if not names:
             return 0
+    elif args.mode == "maintain" and stop_requested(cfg.stop_marker_dir, config.LAKE_MAINTENANCE):
+        log.info("stop marker present, not starting", streams=[config.LAKE_MAINTENANCE])
+        return 0
     else:
         names = args.streams
 
@@ -130,6 +178,15 @@ def main(argv=None):
         if args.mode == "backfill":
             rows = BACKFILLS[names[0]].backfill(spark, cfg, args.date)
             log.info("backfill complete", stream=names[0], partition_date=args.date, rows_written=rows)
+            return 0
+        if args.mode == "convert":
+            from marineflow.maintenance import lake as maintenance
+            maintenance.convert_bronze(spark, cfg, log)
+            return 0
+        if args.mode == "maintain":
+            maintain(spark, cfg, args.once,
+                     lambda: shutdown.requested or stop_requested(cfg.stop_marker_dir, config.LAKE_MAINTENANCE), log)
+            log.info("lake maintenance stopped cleanly")
             return 0
         queries = {name: STREAMS[name].start(spark, cfg) for name in names}
         log.info("streams started", streams=names, stop_marker_dir=cfg.stop_marker_dir)
