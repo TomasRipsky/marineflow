@@ -6,7 +6,7 @@ Five streams, one entry point, one copy of every shared piece. Each stream runs 
 spark-submit <flags> /opt/spark/processing/marineflow/run.py <stream>     # PYTHONPATH=/opt/spark/processing
 spark-submit <flags> /opt/spark/processing/marineflow/run.py backfill silver_positions [--date YYYY-MM-DD]
 spark-submit <flags> /opt/spark/processing/marineflow/run.py maintain [--once]
-spark-submit <flags> /opt/spark/processing/marineflow/run.py convert bronze
+spark-submit <flags> /opt/spark/processing/marineflow/run.py init
 ```
 
 Streams: `bronze_positions`, `bronze_metadata`, `silver_positions`, `silver_metadata`, `hot_alerts`.
@@ -27,9 +27,10 @@ the Parquet datasets had (design section 10). BigQuery reads them as BigLake tab
   (the `lake-maintenance` service) OPTIMIZEs the two newest `partition_date` values of every table each hour and
   VACUUMs once a day with 168 h retention; the time of the last VACUUM is in
   `${STOP_MARKER_DIR}/lake_maintenance.state`. It stops on `lake_maintenance.stop`, between cycles.
-- **Conversion.** `run.py convert bronze` runs `CONVERT TO DELTA` in place on every Bronze table still in Parquet,
-  with every Bronze writer stopped. Tables already Delta, or empty, are skipped. The conversion adds only data
-  files: `_SUCCESS` and `_temporary/` leftovers are not part of the table, and nothing is deleted. A writer refuses
+- **Initialisation.** `run.py init`, with every writer stopped, makes all six tables Delta tables: Bronze still in
+  Parquet is converted in place (`CONVERT TO DELTA`; only data files are added, `_SUCCESS` and `_temporary/`
+  leftovers are not, and nothing is deleted), and a missing table is created empty with the writers' schema, so
+  BigQuery can create its BigLake table before the first row. Re-running it changes nothing. A writer refuses
   to start on a path that holds Parquet without a `_delta_log` (VACUUM would otherwise delete those files).
 - The Kafka and Delta jars are baked into the image (`processing/Dockerfile`), so `spark-submit` needs no
   `--packages`.
@@ -46,7 +47,7 @@ Dependencies point one way: `run -> streams -> (io, transforms) -> reference`.
 | `io/` | Kafka source/sinks, Delta append/overwrite/read (`lake.py`) | knows formats, nothing about AIS |
 | `transforms/` | `bronze/`, `silver/`, `hot/`: DataFrame in, DataFrame out | no I/O, no environment, lazy `pyspark` imports |
 | `streams/` | one file per stream: source, transforms, sinks, checkpoint; `batch.py` is the shared `foreachBatch` wrapper | explicit wiring, nothing else |
-| `run.py` | start-up, backfill, maintain, convert, graceful stop | |
+| `run.py` | start-up, backfill, maintain, init, graceful stop | |
 | `maintenance/` | `lake.py`: OPTIMIZE, VACUUM, CONVERT TO DELTA | |
 
 ## Where a change goes

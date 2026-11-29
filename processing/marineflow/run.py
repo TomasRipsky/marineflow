@@ -3,7 +3,7 @@
     spark-submit <flags> /opt/spark/processing/marineflow/run.py <stream> [<stream> ...]
     spark-submit <flags> /opt/spark/processing/marineflow/run.py backfill silver_positions|silver_metadata [--date YYYY-MM-DD]
     spark-submit <flags> /opt/spark/processing/marineflow/run.py maintain [--once]
-    spark-submit <flags> /opt/spark/processing/marineflow/run.py convert bronze
+    spark-submit <flags> /opt/spark/processing/marineflow/run.py init
 
 with PYTHONPATH=/opt/spark/processing. One stream per process is the default; several names share
 one process (and one failure domain) only where memory is short.
@@ -15,9 +15,9 @@ stop exits again at once. Removing the marker is up to whoever created it. A fai
 non-zero, so the container is restarted and resumes from its checkpoint.
 
 `maintain` runs the lake maintenance (maintenance/lake.py) every hour, or once with --once; it stops
-the same way, with the marker lake_maintenance.stop, between two cycles. `convert bronze` turns the
-Bronze Parquet tables into Delta tables in place, once (re-running it skips what is converted);
-run it with every Bronze writer stopped.
+the same way, with the marker lake_maintenance.stop, between two cycles. `init` makes every table of
+the lake a Delta table: it converts Bronze Parquet in place and creates missing tables empty
+(maintenance/lake.init_lake); re-running it changes nothing. Run it with every writer stopped.
 """
 import argparse
 import os
@@ -52,11 +52,10 @@ def parse_args(argv, stream_names, backfill_names):
         parser.add_argument("--once", action="store_true", help="one cycle, then exit (default: every hour)")
         args = parser.parse_args(argv[1:])
         return argparse.Namespace(mode="maintain", streams=[], once=args.once)
-    if argv[:1] == ["convert"]:
-        parser = argparse.ArgumentParser(prog="run.py convert", description="Convert Parquet tables to Delta in place.")
-        parser.add_argument("layer", choices=["bronze"])
+    if argv[:1] == ["init"]:
+        parser = argparse.ArgumentParser(prog="run.py init", description="Make every lake table a Delta table.")
         parser.parse_args(argv[1:])
-        return argparse.Namespace(mode="convert", streams=[])
+        return argparse.Namespace(mode="init", streams=[])
     parser = argparse.ArgumentParser(prog="run.py", description="Run MarineFlow streams by name.")
     parser.add_argument("streams", nargs="+", choices=sorted(stream_names))
     args = parser.parse_args(argv)
@@ -179,9 +178,9 @@ def main(argv=None):
             rows = BACKFILLS[names[0]].backfill(spark, cfg, args.date)
             log.info("backfill complete", stream=names[0], partition_date=args.date, rows_written=rows)
             return 0
-        if args.mode == "convert":
+        if args.mode == "init":
             from marineflow.maintenance import lake as maintenance
-            maintenance.convert_bronze(spark, cfg, log)
+            maintenance.init_lake(spark, cfg, log)
             return 0
         if args.mode == "maintain":
             maintain(spark, cfg, args.once,

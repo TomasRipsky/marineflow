@@ -123,12 +123,12 @@ def test_sigterm_requests_a_clean_stop():
     assert shutdown.requested
 
 
-def test_parse_maintain_and_convert_args():
+def test_parse_maintain_and_init_args():
     assert run.parse_args(["maintain"], STREAMS, BACKFILLS).once is False
     assert run.parse_args(["maintain", "--once"], STREAMS, BACKFILLS).once is True
-    assert run.parse_args(["convert", "bronze"], STREAMS, BACKFILLS).mode == "convert"
+    assert run.parse_args(["init"], STREAMS, BACKFILLS).mode == "init"
     with pytest.raises(SystemExit):
-        run.parse_args(["convert", "silver"], STREAMS, BACKFILLS)
+        run.parse_args(["init", "bronze"], STREAMS, BACKFILLS)
 
 
 def test_maintenance_marker_at_startup_exits_0_before_spark(tmp_path, monkeypatch):

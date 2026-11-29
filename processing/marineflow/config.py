@@ -123,7 +123,7 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
 
 LAKE_MAINTENANCE = "lake_maintenance"
 
-# Variables each stream (and the lake maintenance of run.py maintain/convert) needs, as the old jobs
+# Variables each stream (and the lake maintenance of run.py maintain/init) needs, as the old jobs
 # required them. GCS_BUCKET is not needed when both roots are overridden.
 REQUIRED: Dict[str, Sequence[str]] = {
     "bronze_positions": ("GCS_BUCKET",),

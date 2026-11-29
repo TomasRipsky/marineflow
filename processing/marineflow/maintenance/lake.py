@@ -1,4 +1,4 @@
-"""Upkeep of the Delta tables (design section 10, D3): OPTIMIZE, VACUUM, and the one-off Parquet conversion.
+"""Upkeep of the Delta tables (design section 10, D3): OPTIMIZE, VACUUM, and the one-off lake initialisation.
 
 `run.py maintain` calls run_cycle every hour: OPTIMIZE (bin-packing) on the newest partitions of every
 table, and once a day VACUUM with 7 days of retention. Delta's optimistic concurrency makes both safe
@@ -84,23 +84,59 @@ def run_cycle(spark, cfg, state: VacuumState, log) -> None:
         state.record()
 
 
-def convert_bronze(spark, cfg, log) -> Dict[str, str]:
-    """CONVERT TO DELTA, in place, every Bronze table still in plain Parquet; returns table -> outcome.
+def empty_tables(spark, cfg) -> Dict[str, tuple]:
+    """Paths field -> (empty DataFrame with exactly the schema the streams write, partition columns).
+    The schemas come from running the real transforms on empty input, so they cannot drift from the writers."""
+    from marineflow.transforms.bronze import metadata as bronze_metadata
+    from marineflow.transforms.bronze import positions as bronze_positions
+    from marineflow.transforms.silver import metadata as silver_metadata
+    from marineflow.transforms.silver import positions as silver_positions
 
-    Idempotent: a table that already has a _delta_log, or has no files, is left alone. The conversion
-    lists only data files: names starting with `_` or `.` (`_SUCCESS`, `_temporary/`) are not added
-    to the table, and nothing is deleted. A later VACUUM does not touch them either.
+    def empty(schema):
+        return spark.createDataFrame([], schema)
+
+    positions, positions_rejected = bronze_positions.to_bronze(
+        empty(bronze_positions.landing_schema()), "init", cfg.pipeline_version, cfg.paths.bronze_positions)
+    metadata, metadata_rejected = bronze_metadata.to_bronze(
+        empty(bronze_metadata.landing_schema()), "init", cfg.pipeline_version)
+    return {
+        "bronze_positions": (positions, bronze_positions.PARTITION_COLS),
+        "bronze_positions_rejected": (positions_rejected, bronze_positions.REJECT_PARTITION_COLS),
+        "bronze_metadata": (metadata, bronze_metadata.PARTITION_COLS),
+        "bronze_metadata_rejected": (metadata_rejected, bronze_metadata.PARTITION_COLS),
+        "silver_positions": (silver_positions.to_silver(empty(silver_positions.bronze_schema()), "init"),
+                             silver_positions.PARTITION_COLS),
+        "silver_metadata": (silver_metadata.to_silver(empty(silver_metadata.bronze_schema()), "init"),
+                            silver_metadata.PARTITION_COLS),
+    }
+
+
+def init_lake(spark, cfg, log) -> Dict[str, str]:
+    """Make every table of the lake a Delta table; returns table -> outcome. Idempotent.
+
+    - already Delta: left alone;
+    - Bronze still in plain Parquet: CONVERT TO DELTA in place. Only data files are added (`_SUCCESS` and
+      `_temporary/` leftovers are not), and nothing is deleted;
+    - missing or empty: created empty, with the writers' schema, so BigQuery can create its BigLake table
+      before the first row arrives;
+    - Silver still in plain Parquet: refused. Its schema predates the package; remove it and rebuild it
+      with `run.py backfill`.
+
+    Run it with every writer stopped.
     """
     outcome = {}
-    for name, partitions in BRONZE_PARTITIONS.items():
+    for name, (df, partition_cols) in empty_tables(spark, cfg).items():
         path = getattr(cfg.paths, name)
         names = lake.entries(spark, path)
-        if not names:
-            outcome[name] = "empty, skipped"
-        elif lake.DELTA_LOG in names:
-            outcome[name] = "already Delta, skipped"
-        else:
-            spark.sql("CONVERT TO DELTA parquet.`{}` PARTITIONED BY ({})".format(path, partitions))
+        if lake.DELTA_LOG in names:
+            outcome[name] = "already Delta"
+        elif any(not n.startswith(("_", ".")) for n in names):
+            if name not in BRONZE_PARTITIONS:
+                raise RuntimeError("{} holds Parquet written before the package; remove it and run backfill".format(path))
+            spark.sql("CONVERT TO DELTA parquet.`{}` PARTITIONED BY ({})".format(path, BRONZE_PARTITIONS[name]))
             outcome[name] = "converted"
-        log.info("convert", table=name, outcome=outcome[name])
+        else:
+            df.write.format("delta").mode("append").partitionBy(*partition_cols).save(path)
+            outcome[name] = "created empty"
+        log.info("init", table=name, outcome=outcome[name])
     return outcome

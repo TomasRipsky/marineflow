@@ -35,7 +35,11 @@ that belongs only to the old version. This file is deleted last, together with t
 - [ ] GCS: old checkpoints `checkpoints/silver_positions_kafka`, `checkpoints/silver_metadata_kafka` (replaced by
   `*_v2`). Older leftovers if present: `checkpoints/bronze_positions`, `checkpoints/silver_positions`,
   `checkpoints/silver_metadata`, `pubsub-landing/`.
-- [ ] GCS / BigQuery: every test dataset and test path used for the small-dataset validation.
+- [ ] GCS / BigQuery: every test dataset and test path used for the small-dataset validation:
+  `gs://marineflow-lake-marineflow-489815/test_redesign/`, datasets `test_marineflow_bronze`,
+  `test_marineflow_silver`, `test_marineflow_intermediate`, `test_marineflow_gold`, `test_marineflow_dq`, the
+  BigLake connection `US.test-marineflow-lake` and its `roles/storage.objectViewer` binding on the lake bucket.
+- [ ] The old `compact_silver.py` path in the owner's command sheet (replaced by `run.py maintain`).
 - [ ] Silver Parquet written with the old schema (replaced by the backfill from Bronze).
 - [ ] Docker: the v1 hot-alerts checkpoint volume, and images no service uses.
 - [ ] BigQuery: `*__dbt_tmp*` tables that dbt unit tests leave in `marineflow_gold` / `marineflow_silver` (they

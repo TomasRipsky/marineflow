@@ -58,10 +58,10 @@ def entries(spark, path: str) -> List[str]:
 
 def require_delta_or_empty(spark, path: str) -> None:
     """Refuse to start a writer on plain Parquet: Delta would ignore those files, and a later VACUUM
-    would delete them. Convert the table first (run.py convert bronze)."""
+    would delete them. Initialise the lake first (run.py init)."""
     names = entries(spark, path)
     if names and DELTA_LOG not in names:
-        raise RuntimeError("{} holds files but is not a Delta table; convert it first (run.py convert)".format(path))
+        raise RuntimeError("{} holds files but is not a Delta table; initialise it first (run.py init)".format(path))
 
 
 def recent_partition_dates(spark, path: str, count: int) -> List[str]:

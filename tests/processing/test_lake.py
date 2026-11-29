@@ -100,7 +100,7 @@ def test_vacuum_keeps_seven_days(spark, tmp_path, monkeypatch):
     assert calls == [168]
 
 
-def test_convert_keeps_every_row_and_leaves_committer_leftovers_alone(spark, cfg, tmp_path):
+def test_init_converts_bronze_keeping_every_row_and_leaving_committer_leftovers_alone(spark, cfg, tmp_path):
     from pyspark.sql import functions as F
 
     bronze = tmp_path / "out" / "bronze" / "vessel_positions"
@@ -112,14 +112,32 @@ def test_convert_keeps_every_row_and_leaves_committer_leftovers_alone(spark, cfg
     assert (bronze / "_SUCCESS").exists()
 
     log = Log()
-    outcome = maintenance.convert_bronze(spark, cfg, log)
+    outcome = maintenance.init_lake(spark, cfg, log)
     assert outcome["bronze_positions"] == "converted"
-    assert outcome["bronze_metadata"] == "empty, skipped"
+    assert outcome["bronze_metadata"] == "created empty"
     table = lake.read(spark, str(bronze))
     assert table.count() == 4
     assert dict(table.dtypes)["partition_date"] == "date"
     assert (bronze / "_SUCCESS").exists() and (leftover / "part-00000.parquet").exists()
-    assert maintenance.convert_bronze(spark, cfg, log)["bronze_positions"] == "already Delta, skipped"
+    assert set(maintenance.init_lake(spark, cfg, log).values()) == {"already Delta"}
+
+
+def test_init_creates_missing_tables_with_the_writers_schema(spark, cfg):
+    from marineflow.transforms.silver import positions
+
+    outcome = maintenance.init_lake(spark, cfg, Log())
+    assert set(outcome.values()) == {"created empty"}
+    silver = lake.read(spark, cfg.paths.silver_positions)
+    assert silver.count() == 0
+    expected = positions.to_silver(spark.createDataFrame([], positions.bronze_schema()), "x").schema
+    assert [f.name for f in silver.schema] == [f.name for f in expected]
+    assert "dq_flags" in silver.columns
+
+
+def test_init_refuses_silver_parquet_written_before_the_package(spark, cfg):
+    rows(spark, 2).write.parquet(cfg.paths.silver_positions)
+    with pytest.raises(RuntimeError, match="backfill"):
+        maintenance.init_lake(spark, cfg, Log())
 
 
 def test_maintain_once_runs_one_cycle(monkeypatch, cfg):
