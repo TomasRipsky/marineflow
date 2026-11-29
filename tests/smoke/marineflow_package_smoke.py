@@ -25,7 +25,8 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-PROCESSING = Path(os.getenv("MARINEFLOW_PROCESSING", Path(__file__).resolve().parents[2] / "processing"))
+REPO_PROCESSING = Path(__file__).resolve().parent.parent.parent / "processing"
+PROCESSING = Path(os.getenv("MARINEFLOW_PROCESSING", REPO_PROCESSING))
 if not (PROCESSING / "marineflow").is_dir():
     PROCESSING = Path("/opt/spark/processing")
 sys.path.insert(0, str(PROCESSING))

@@ -22,11 +22,9 @@ models:
         tests: [not_null]
       - name: partition_date
         tests: [not_null]
-      - name: dq_flags
-        tests:
-          - dbt_utils.expression_is_true:
-              expression: "not exists (select 1 from unnest(dq_flags) as f where f in ('null_island', 'invalid_mmsi'))"
-              name: stg_positions_exclude_unusable_flags
     tests:
+      - dbt_utils.expression_is_true:
+          expression: "not exists (select 1 from unnest(dq_flags) as f where f in ('null_island', 'invalid_mmsi'))"
+          name: stg_positions_exclude_unusable_flags
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [mmsi, event_timestamp]
