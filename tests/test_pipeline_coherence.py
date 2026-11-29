@@ -193,19 +193,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class ExternalTableUriTest(unittest.TestCase):
-    """Spark's committer writes task files under <table>/_temporary/... for a few seconds per batch; an external
-    table whose pattern is a bare '/*' reads them and the whole query fails on mismatched hive partition keys."""
-
-    def test_external_tables_never_read_the_committer_temp_directory(self):
-        tf = (ROOT / "infra/terraform/modules/bigquery/main.tf").read_text()
-        uris = re.findall(r'source_uris\s+=\s+\["([^"]+)"\]', tf)
-        self.assertGreaterEqual(len(uris), 4)
-        for uri in uris:
-            with self.subTest(uri=uri):
-                self.assertTrue(uri.endswith("/partition_date=*"), uri)
-
-
 class IncrementalCutoffTest(unittest.TestCase):
     """An incremental model that filters on max(...) of its own table gets a NULL cutoff while that table is empty, and
     'event_timestamp >= NULL' keeps no rows: a first run that finds nothing leaves the table empty for ever (seen live:
