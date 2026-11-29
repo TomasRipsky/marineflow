@@ -35,6 +35,8 @@ LOG=/tmp/job.log
 ALL_JOBS=(bronze bronze-metadata silver-positions silver-metadata hot-alerts)
 
 container_of() { echo "${CONTAINER_PREFIX:-marineflow-spark}-$1"; }
+# The new stream with the same role (scripts/streams.sh): the two never run at once.
+stream_container_of() { case "$1" in bronze) echo marineflow-stream-bronze-positions ;; *) echo "marineflow-stream-$1" ;; esac; }
 
 script_of() {
   case "$1" in
@@ -78,6 +80,9 @@ start_job() {
   c="$(container_of "$job")"; script="$(script_of "$job")"
   if ! docker ps --format '{{.Names}}' | grep -qx "$c"; then
     echo "  $job: container $c is not running (docker compose up -d first)" >&2; return 1
+  fi
+  if docker ps --format '{{.Names}}' | grep -qx "$(stream_container_of "$job")"; then
+    echo "  $job: the new stream $(stream_container_of "$job") is running; stop it first (scripts/streams.sh stop)" >&2; return 1
   fi
   if supervisor_alive "$job"; then echo "  $job: already supervised"; return 0; fi
   if job_alive "$job"; then

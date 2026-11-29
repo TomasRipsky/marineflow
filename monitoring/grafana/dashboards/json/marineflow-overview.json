@@ -152,7 +152,7 @@
     {
       "type": "stat",
       "title": "Spark jobs up",
-      "description": "The four GCS-writing jobs that Prometheus scrapes. Hot Alerts has no scrape target.",
+      "description": "Streams with a live driver, old jobs and new streams alike. The old Hot Alerts job has no scrape target, so the old layout tops out at 4.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -170,7 +170,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(up{job=~\"spark-.*\"} == 1)",
+          "expr": "count(count by (job_role, entity) (up{job=~\"spark-.*|stream-.*\"} == 1))",
           "legendFormat": "",
           "editorMode": "code",
           "instant": false,
@@ -179,7 +179,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "suffix: / 4",
+          "unit": "suffix: / 5",
           "color": {
             "mode": "thresholds"
           },
@@ -196,7 +196,7 @@
               },
               {
                 "color": "green",
-                "value": 4
+                "value": 5
               }
             ]
           },
@@ -980,7 +980,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{job=~\"spark-.*|kafka-exporter\"}",
+          "expr": "up{job=~\"spark-.*|stream-.*|kafka-exporter\"}",
           "legendFormat": "{{job}}",
           "editorMode": "code",
           "instant": false,

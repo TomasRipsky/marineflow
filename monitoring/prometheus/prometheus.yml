@@ -2,12 +2,17 @@
 # MARINEFLOW — Prometheus Configuration
 # monitoring/prometheus/prometheus.yml
 #
-# Scrapes the PrometheusServlet sink of each GCS-writing Spark driver (configured
-# in processing/spark-conf/metrics.properties), exposed at :4040/metrics/prometheus
+# Scrapes the PrometheusServlet sink of each Spark driver (configured in
+# processing/spark-conf/metrics.properties), exposed at :4040/metrics/prometheus
 # inside the marineflow-net Docker network. No host port mapping needed —
 # Prometheus reaches each container directly by its Compose service name.
 # The streaming rate/latency series only exist for jobs started with
-# --conf spark.sql.streaming.metricsEnabled=true. spark-hot-alerts has no target here.
+# --conf spark.sql.streaming.metricsEnabled=true.
+#
+# Two layouts are scraped side by side until the old one is removed:
+#   spark-*   the old jobs (sleep infinity containers; the old hot alerts job has no target)
+#   stream-*  the new streams (compose profile "streams"), same job_role / entity labels
+# Whichever layout is stopped shows down.
 # =============================================================================
 
 global:
@@ -41,6 +46,36 @@ scrape_configs:
     static_configs:
       - targets: ["spark-silver-metadata:4040"]
         labels: { job_role: "silver", entity: "metadata" }
+
+  - job_name: "stream-bronze-positions"
+    metrics_path: "/metrics/prometheus/"
+    static_configs:
+      - targets: ["stream-bronze-positions:4040"]
+        labels: { job_role: "bronze", entity: "positions" }
+
+  - job_name: "stream-bronze-metadata"
+    metrics_path: "/metrics/prometheus/"
+    static_configs:
+      - targets: ["stream-bronze-metadata:4040"]
+        labels: { job_role: "bronze", entity: "metadata" }
+
+  - job_name: "stream-silver-positions"
+    metrics_path: "/metrics/prometheus/"
+    static_configs:
+      - targets: ["stream-silver-positions:4040"]
+        labels: { job_role: "silver", entity: "positions" }
+
+  - job_name: "stream-silver-metadata"
+    metrics_path: "/metrics/prometheus/"
+    static_configs:
+      - targets: ["stream-silver-metadata:4040"]
+        labels: { job_role: "silver", entity: "metadata" }
+
+  - job_name: "stream-hot-alerts"
+    metrics_path: "/metrics/prometheus/"
+    static_configs:
+      - targets: ["stream-hot-alerts:4040"]
+        labels: { job_role: "hot", entity: "alerts" }
 
   - job_name: "kafka-exporter"
     static_configs:
