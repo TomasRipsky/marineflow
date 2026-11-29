@@ -11,15 +11,14 @@ GCS_CONF = {
 
 TARGET_FILE_BYTES = str(128 * 1024 * 1024)
 
-# Delta Lake (design section 10, D2): optimized writes shuffle each write into few large files,
-# auto compaction merges small ones after a commit, OPTIMIZE (run.py maintain) aims at the same size.
+# Delta Lake (design section 10, D2). Compaction is left to the decoupled lake-maintenance service
+# (run.py maintain, hourly OPTIMIZE): measured live, auto compaction and optimized writes added a fixed
+# 20-50 s to every 30 s micro-batch and made the Silver streams fall behind the feed.
 DELTA_CONF = {
     "spark.sql.extensions": "io.delta.sql.DeltaSparkSessionExtension",
     "spark.sql.catalog.spark_catalog": "org.apache.spark.sql.delta.catalog.DeltaCatalog",
-    "spark.databricks.delta.optimizeWrite.enabled": "true",
-    "spark.databricks.delta.optimizeWrite.binSize": TARGET_FILE_BYTES,
-    "spark.databricks.delta.autoCompact.enabled": "true",
-    "spark.databricks.delta.autoCompact.maxFileSize": TARGET_FILE_BYTES,
+    "spark.databricks.delta.optimizeWrite.enabled": "false",
+    "spark.databricks.delta.autoCompact.enabled": "false",
     "spark.databricks.delta.optimize.maxFileSize": TARGET_FILE_BYTES,
 }
 
