@@ -405,3 +405,52 @@ A test asserts they are equal.
 - **dbt:** `transformation/dbt/**`, `orchestration/**`, `tests/test_pipeline_coherence.py`.
 - **Integrator:** `README.md`, `CONTRIBUTING.md`, `CLAUDE.md`, `FRESH_START.md`, `docs/**`, `site/**`,
   `tests/test_readme.py`, `tests/test_site.py`, merges.
+
+## 10. Decision of 2026-11-29: Delta Lake for Bronze and Silver (small files, atomic commits, idempotent writes)
+
+**Problem, measured.** Each micro-batch writes new files every 30 s. One Silver day partition already held 922
+files of about 80 KB, and a month would reach tens of thousands. Listing the bucket takes minutes, and BigQuery
+reads more metadata than data. The hand-written compaction (`compact_silver.py`) was never run on the real bucket.
+
+**Options considered**
+
+| | Option | Trade-off | Decision |
+|---|---|---|---|
+| 1 | Longer triggers, bigger batches | Fewer files, but higher latency, and the problem grows anyway | Rejected |
+| 2 | Plain Parquet + scheduled custom compaction | Our own commit protocol to own forever; readers can see a half-compacted state | Rejected |
+| 3 | **Delta Lake tables + optimized writes + auto compaction + scheduled OPTIMIZE/VACUUM** | One more dependency, and BigQuery reads through a BigLake connection | **Chosen** |
+| 4 | Apache Iceberg | Equivalent; Delta wins on idempotent `foreachBatch` writes (`txnAppId`/`txnVersion`), which closes the duplicates problem too | Rejected |
+
+**Facts checked**
+- `delta-spark` 3.2.0 requires `pyspark>=3.5.0,<3.6` and Python ≥ 3.6, so it fits the image (Spark 3.5.0, Python 3.8).
+  3.2.1+ needs pyspark ≥ 3.5.3.
+- Delta OSS 3.2 docs list optimized write (`spark.databricks.delta.optimizeWrite.enabled`), auto compaction
+  (`spark.databricks.delta.autoCompact.enabled`), OPTIMIZE (bin-packing) and VACUUM.
+- BigQuery reads Delta through BigLake external tables (`sourceFormat: DELTA_LAKE` plus a Cloud resource
+  connection). The schema comes from the Delta log. `timestamp_ntz` is not supported, so timestamps stay
+  `TimestampType`.
+
+**Contracts (D1-D5)**
+- **D1 Storage.** Bronze positions, Bronze metadata, the two `_rejected` tables, Silver positions and Silver metadata
+  become Delta tables at the **same paths and the same partition columns**. Columns are unchanged (C2 still holds).
+  The existing Bronze Parquet is converted in place with `CONVERT TO DELTA`, so raw history is kept. Silver is
+  rebuilt with the backfill.
+- **D2 Writes.**
+  - Every `foreachBatch` Delta write uses `txnAppId=<stream name>` and `txnVersion=<epoch_id>`, so a replayed batch
+    is skipped and the Delta tables get exactly-once writes.
+  - The Bronze → Kafka write stays at-least-once; staging dedupe remains as a second line of defence.
+  - Session confs: optimized write and auto compaction on, target file size 128 MB.
+- **D3 Maintenance.**
+  - A separate container `lake-maintenance` (decoupled from the streams) runs
+    `run.py maintain` hourly: OPTIMIZE on recent partitions of every Delta table, and once a day VACUUM with
+    7 days retention.
+  - Delta's optimistic concurrency makes OPTIMIZE safe alongside streaming appends.
+  - `maintenance/compact_silver.py` is removed.
+- **D4 Warehouse.**
+  - Terraform adds a `google_bigquery_connection` (cloud resource) and grants its service account read access to
+    the bucket.
+  - The six external tables become `DELTA_LAKE` BigLake tables with that connection.
+  - The `partition_date=*` / `_temporary` workaround and its test go away: Delta readers only see committed files.
+  - Table and dataset names do not change, so dbt is untouched apart from what the tests prove.
+- **D5 Image.** The Kafka and Delta jars are baked into `marineflow-spark` at build time (no `--packages`
+  download on every container start), and `delta-spark==3.2.0` is added to the image and dev requirements.
