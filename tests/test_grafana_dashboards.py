@@ -60,6 +60,25 @@ class DashboardShapeTest(unittest.TestCase):
                     self.assertTrue(any(re.fullmatch(name, j) for j in PROMETHEUS_JOBS), f"{path.name}: {name}")
 
 
+class BothLayoutsTest(unittest.TestCase):
+    """Until the old jobs are removed, Prometheus scrapes spark-* (old) and stream-* (new) side by side."""
+
+    def test_both_job_families_are_scraped(self):
+        self.assertEqual(len([j for j in PROMETHEUS_JOBS if j.startswith("spark-")]), 4)
+        self.assertEqual(len([j for j in PROMETHEUS_JOBS if j.startswith("stream-")]), 5)
+
+    def test_jobs_up_counts_the_five_roles_once_in_either_layout(self):
+        panel = next(p for p in load(GRAFANA / "dashboards/json/marineflow-overview.json")["panels"]
+                     if p["title"] == "Spark jobs up")
+        self.assertIn("count by (job_role, entity)", panel["targets"][0]["expr"])
+        self.assertIn("spark-.*|stream-.*", panel["targets"][0]["expr"])
+        self.assertEqual(panel["fieldConfig"]["defaults"]["unit"], "suffix: / 5")
+
+    def test_the_job_variable_lists_both_families(self):
+        var = load(GRAFANA / "dashboards/json/marineflow-spark.json")["templating"]["list"][0]
+        self.assertEqual(var["allValue"], "spark-.*|stream-.*")
+
+
 class InternalTopicTest(unittest.TestCase):
     """__consumer_offsets is a real Kafka internal topic (50 partitions by default) that appears
     as soon as anything commits a consumer offset. A query that aggregates 'by (topic)' or counts
