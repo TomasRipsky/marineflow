@@ -1,0 +1,57 @@
+unit_tests:
+
+  - name: stg_positions_dedupe_replays_and_drop_unusable_flags
+    description: "A replayed row keeps the latest processing_timestamp; null_island and invalid_mmsi rows go, other flags stay."
+    model: stg_vessel_positions
+    given:
+      - input: source('silver', 'vessel_positions_clean')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'DE' as flag_country, 54.0 as latitude, 8.0 as longitude,
+                   'north_sea' as ocean_region, cast(null as string) as port_name, cast(null as string) as port_country,
+                   false as is_in_port_zone, cast(null as float64) as distance_to_port_km, 10.0 as speed_over_ground,
+                   90.0 as course_over_ground, 90 as heading, 'under_way_using_engine' as navigational_status,
+                   0.0 as speed_change_knots, 0.0 as heading_change_degrees, 60 as seconds_since_prev_ping,
+                   cast([] as array<string>) as dq_flags, timestamp '2026-11-10 10:00:00' as event_timestamp,
+                   timestamp '2026-11-10 10:00:30' as processing_timestamp, date '2026-11-10' as partition_date,
+                   'aisstream_live' as _source_system, 'f' as _source_file, 'b1' as _bronze_batch_id,
+                   's1' as _silver_batch_id, 'v2' as _pipeline_version
+          )
+          select * from base
+          union all select * replace (timestamp '2026-11-10 10:30:00' as processing_timestamp, 's2' as _silver_batch_id) from base
+          union all select * replace (timestamp '2026-11-10 10:01:00' as event_timestamp, ['null_island'] as dq_flags, 's3' as _silver_batch_id) from base
+          union all select * replace ('123' as mmsi, ['invalid_mmsi'] as dq_flags, 's4' as _silver_batch_id) from base
+          union all select * replace ('999000001' as mmsi, ['unknown_flag'] as dq_flags, 's5' as _silver_batch_id) from base
+      - input: ref('stg_vessel_metadata')
+        format: sql
+        rows: |
+          select '211000001' as mmsi, 'A' as vessel_name, 'cargo' as vessel_type_normalized, cast(null as string) as imo_number,
+                 cast(null as string) as callsign, cast(null as string) as destination_clean, cast(null as float64) as draught,
+                 false as has_conflicting_types
+    expect:
+      rows:
+        - {mmsi: "211000001", _silver_batch_id: s2, vessel_type_normalized: cargo}
+        - {mmsi: "999000001", _silver_batch_id: s5, vessel_type_normalized: unknown}
+
+  - name: stg_metadata_latest_row_with_deterministic_ties
+    description: "Latest processing_timestamp wins; on a tie a known type beats 'unknown'; conflicting types are flagged."
+    model: stg_vessel_metadata
+    given:
+      - input: source('silver', 'vessel_metadata')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'tanker' as vessel_type_normalized, cast(null as string) as imo_number,
+                   cast(null as string) as callsign, cast(null as string) as destination_clean, cast(null as float64) as draught,
+                   cast([] as array<string>) as dq_flags, timestamp '2026-11-10 09:00:00' as processing_timestamp,
+                   's1' as _silver_batch_id, current_date() as partition_date
+          )
+          select * from base
+          union all select * replace ('unknown' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's2' as _silver_batch_id) from base
+          union all select * replace ('cargo' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's3' as _silver_batch_id) from base
+          union all select * replace ('211000002' as mmsi) from base
+    expect:
+      rows:
+        - {mmsi: "211000001", vessel_type_normalized: cargo, has_conflicting_types: true}
+        - {mmsi: "211000002", vessel_type_normalized: tanker, has_conflicting_types: false}

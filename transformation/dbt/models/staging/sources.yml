@@ -4,11 +4,18 @@ sources:
   - name: silver
     database: marineflow-489815
     schema: marineflow_silver
-    description: "Cleaned and enriched vessel data from the Silver Spark jobs"
+    description: >
+      Cleaned and enriched vessel data from the Silver Spark jobs. External hive-partitioned tables: BigQuery prunes
+      files only on `partition_date`, so every query must filter on it.
+    loaded_at_field: processing_timestamp
+    freshness:
+      warn_after: {count: 15, period: minute}
+      error_after: {count: 60, period: minute}
+      filter: "partition_date >= date_sub(current_date(), interval 1 day)"
 
     tables:
       - name: vessel_positions_clean
-        description: "Silver layer — deduplicated, geospatially enriched AIS positions"
+        description: "Silver positions: one row per PositionReport, with deltas to the previous ping of the same micro-batch."
         columns:
           - name: mmsi
             tests: [not_null]
@@ -18,9 +25,23 @@ sources:
             tests: [not_null]
           - name: event_timestamp
             tests: [not_null]
+          - name: partition_date
+            description: "Hive partition, date(event_timestamp). The only column BigQuery prunes on."
+          - name: speed_change_knots
+            description: "Absolute SOG difference to the previous ping of the same micro-batch."
+          - name: heading_change_degrees
+            description: "Smallest angle between consecutive headings, 0-180."
+          - name: seconds_since_prev_ping
+            description: "Seconds since the previous ping of the same micro-batch."
+          - name: dq_flags
+            description: "Data quality flags: null_island, invalid_mmsi, implausible_sog, unknown_flag. Rows are kept."
 
       - name: vessel_metadata
-        description: "Silver layer — static vessel data from ShipStaticData messages"
+        description: "Silver static vessel data from ShipStaticData messages, partitioned by date(processing_timestamp)."
+        freshness:
+          warn_after: {count: 15, period: minute}
+          error_after: {count: 60, period: minute}
+          filter: "partition_date >= date_sub(current_date(), interval 1 day)"
         columns:
           - name: mmsi
             tests: [not_null]
@@ -40,7 +61,23 @@ sources:
                     - wing_in_ground
                     - other
                     - unknown
-          - name: destination_clean
-            description: "Cleaned destination free text"
+          - name: imo_number
+            description: "Null when 0 or when the IMO check digit fails."
+          - name: draught
+            description: "Null when 0."
+          - name: dq_flags
+            description: "Data quality flags: invalid_imo, draught_out_of_range."
           - name: processing_timestamp
             tests: [not_null]
+
+  - name: bronze
+    database: marineflow-489815
+    schema: marineflow_bronze
+    description: "Bronze external tables, hive-partitioned by partition_date (and partition_hour for positions)."
+    tables:
+      - name: vessel_positions_raw
+        description: "Bronze positions that passed validation."
+      - name: vessel_positions_rejected
+        description: "Bronze positions rejected by validation, with `_reject_reason`."
+      - name: vessel_metadata_rejected
+        description: "Bronze metadata rejected by validation, with `_reject_reason`."

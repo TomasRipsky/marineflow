@@ -1,0 +1,32 @@
+version: 2
+
+models:
+  - name: stg_vessel_metadata
+    description: >
+      Latest static data per MMSI from the last `metadata_lookback_days` of Silver metadata. Tie rule, in order:
+      latest processing_timestamp; a known type before 'unknown'; then vessel_type_normalized, imo_number, callsign,
+      destination_clean and _silver_batch_id ascending, so the same input always gives the same row.
+      `has_conflicting_types` marks MMSIs that reported more than one type in that window (shared or reused MMSIs).
+    columns:
+      - name: mmsi
+        tests: [unique, not_null]
+
+  - name: stg_vessel_positions
+    description: >
+      Silver positions ready for gold: one row per (mmsi, event_timestamp) (replayed micro-batches removed, the latest
+      processing_timestamp wins), rows flagged null_island or invalid_mmsi dropped, joined with the latest metadata.
+      The other dq_flags are kept and exposed. Always filter on partition_date: it is the only column the external
+      Silver table prunes on.
+    columns:
+      - name: mmsi
+        tests: [not_null]
+      - name: partition_date
+        tests: [not_null]
+      - name: dq_flags
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "not exists (select 1 from unnest(dq_flags) as f where f in ('null_island', 'invalid_mmsi'))"
+              name: stg_positions_exclude_unusable_flags
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [mmsi, event_timestamp]
