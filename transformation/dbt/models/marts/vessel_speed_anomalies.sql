@@ -1,95 +1,82 @@
 {{ config(
     materialized='incremental',
-    unique_key='anomaly_id',
-    incremental_strategy='merge',
+    incremental_strategy='insert_overwrite',
     partition_by={'field': 'event_date', 'data_type': 'date'},
     cluster_by=['mmsi', 'vessel_type_normalized']
 ) }}
 
-with speed_calc as (
-    select
-        mmsi,
-        vessel_name,
-        vessel_type_normalized,
-        flag_country,
-        ocean_region,
-        port_country,
-        event_timestamp,
-        date_day as event_date,
-        latitude,
-        longitude,
-        speed_over_ground as reported_sog,
-        speed_change_rate,
-        lag(latitude) over (partition by mmsi order by event_timestamp) as prev_lat,
-        lag(longitude) over (partition by mmsi order by event_timestamp) as prev_lon,
-        lag(event_timestamp) over (partition by mmsi order by event_timestamp) as prev_timestamp
-    from {{ ref('stg_vessel_positions') }}
+with steps as (
+    select *
+    from {{ ref('int_position_steps') }}
+    where seconds_since_prev >= {{ var('min_ping_interval_seconds') }}
     {% if is_incremental() %}
-        where event_timestamp >= coalesce(
-            (select timestamp_sub(max(event_timestamp), interval 2 hour) from {{ this }}),
-            timestamp('1970-01-01')  -- an empty table has no max: a NULL cutoff would exclude every row, for ever
-        )
+      and event_date >= {{ incremental_cutoff_date('event_date') }}
     {% endif %}
-),
-
-with_calculated_speed as (
-    select
-        *,
-        safe_divide(
-            st_distance(
-                st_geogpoint(prev_lon, prev_lat),
-                st_geogpoint(longitude, latitude)
-            ) / 1852.0,
-            timestamp_diff(event_timestamp, prev_timestamp, second) / 3600.0
-        ) as calculated_speed_knots
-    from speed_calc
-    where prev_lat is not null
-      and timestamp_diff(event_timestamp, prev_timestamp, second) > 0
 ),
 
 type_limits as (
     select vessel_type_normalized, max_speed_knots
     from unnest([
         struct('cargo' as vessel_type_normalized, 25.0 as max_speed_knots),
-        struct('tanker',18.0),
-        struct('fishing',15.0),
-        struct('passenger',30.0),
-        struct('tug',14.0),
-        struct('special_craft',20.0), 
-        struct('sailing_or_pleasure',20.0), 
-        struct('high_speed_craft',50.0),
-        struct('wing_in_ground',100.0),
-        struct('other',35.0),
-        struct('unknown',35.0)
+        struct('tanker', 18.0),
+        struct('fishing', 15.0),
+        struct('passenger', 30.0),
+        struct('tug', 14.0),
+        struct('special_craft', 20.0),
+        struct('sailing_or_pleasure', 20.0),
+        struct('high_speed_craft', 50.0),
+        struct('wing_in_ground', 100.0),
+        struct('other', 35.0),
+        struct('unknown', 35.0)
     ])
+),
+
+with_limits as (
+    select
+        s.*,
+        coalesce(t.max_speed_knots, 35.0) as type_max_speed,
+        s.is_measurable_step and s.calculated_speed_knots > coalesce(t.max_speed_knots, 35.0) as is_over_type_limit
+    from steps s
+    left join type_limits t using (vessel_type_normalized)
+),
+
+classified as (
+    select
+        *,
+        case
+            when is_position_jump
+                then 'POSITION_JUMP'
+            when is_over_type_limit
+             and abs(calculated_speed_knots - speed_over_ground) >= {{ var('sudden_speed_change_knots') }}
+                then 'SPEED_MISMATCH'
+            when is_over_type_limit
+                then 'OVER_TYPE_LIMIT'
+            when speed_change_knots >= {{ var('sudden_speed_change_knots') }}
+                then 'SUDDEN_SPEED_CHANGE'
+        end as anomaly_type
+    from with_limits
 )
 
 select
-    to_hex(md5(concat(s.mmsi, cast(s.event_timestamp as string)))) as anomaly_id,
-    s.mmsi,
-    s.vessel_name,
-    s.vessel_type_normalized,
-    s.flag_country,
-    s.ocean_region,
-    s.port_country,
-    s.event_timestamp,
-    s.event_date,
-    s.reported_sog,
-    s.calculated_speed_knots,
-    s.speed_change_rate,
-    coalesce(t.max_speed_knots, 35.0) as type_max_speed,
-    round(s.calculated_speed_knots - coalesce(t.max_speed_knots, 35.0), 2) as speed_delta_knots,
-    greatest(s.calculated_speed_knots - coalesce(t.max_speed_knots, 35.0), 0) as speed_excess_knots,
-    s.latitude,
-    s.longitude,
-    case
-        when s.calculated_speed_knots > coalesce(t.max_speed_knots, 35)
-         and abs(s.speed_change_rate) > 5   then 'GPS_SPOOFING'        -- impossible speed plus an abrupt speed change
-        when s.calculated_speed_knots > coalesce(t.max_speed_knots, 35)
-                                            then 'IMPOSSIBLE_SPEED'    -- impossible speed without an abrupt speed change
-        else                                     'SUDDEN_ACCELERATION' -- speed_change_rate > 10 with a plausible calculated speed
-    end as anomaly_type
-from with_calculated_speed s
-left join type_limits t using (vessel_type_normalized)
-where s.calculated_speed_knots > coalesce(t.max_speed_knots, 35)
-   or abs(s.speed_change_rate) > 10
+    to_hex(md5(concat(mmsi, cast(event_timestamp as string)))) as anomaly_id,
+    mmsi,
+    vessel_name,
+    vessel_type_normalized,
+    flag_country,
+    ocean_region,
+    port_country,
+    event_timestamp,
+    event_date,
+    seconds_since_prev,
+    distance_m,
+    speed_over_ground                                           as reported_sog,
+    calculated_speed_knots,
+    speed_change_knots,
+    type_max_speed,
+    round(calculated_speed_knots - type_max_speed, 2)           as speed_delta_knots,
+    greatest(coalesce(calculated_speed_knots, 0) - type_max_speed, 0) as speed_excess_knots,
+    latitude,
+    longitude,
+    anomaly_type
+from classified
+where anomaly_type is not null
