@@ -20,7 +20,7 @@ STREAMS = re.search(r"ALL_STREAMS=\(([^)]*)\)", TEXT).group(1).split()
 MAINTENANCE = re.search(r"^MAINTENANCE=(\w+)", TEXT, re.M).group(1)
 # Design 5.4: master and driver memory per stream.
 SIZING = {"bronze_positions": ("local[2]", "1g"), "silver_positions": ("local[2]", "1g"),
-          "bronze_metadata": ("local[1]", "512m"), "silver_metadata": ("local[1]", "512m"),
+          "bronze_metadata": ("local[2]", "512m"), "silver_metadata": ("local[2]", "512m"),
           "hot_alerts": ("local[2]", "1g")}
 LABELS = {"bronze_positions": ("bronze", "positions"), "silver_positions": ("silver", "positions"),
           "bronze_metadata": ("bronze", "metadata"), "silver_metadata": ("silver", "metadata"),
@@ -177,3 +177,12 @@ class StreamTargetsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_streams_run_under_an_init_process():
+    import yaml
+    from pathlib import Path
+    compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "docker-compose.yml").read_text())
+    for name, service in compose["services"].items():
+        if name.startswith("stream-") or name == "lake-maintenance":
+            assert service.get("init") is True, name

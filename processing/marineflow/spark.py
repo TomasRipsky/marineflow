@@ -27,6 +27,7 @@ BASE_CONF = {
     "spark.sql.adaptive.coalescePartitions.enabled": "true",
     "spark.sql.session.timeZone": "UTC",
     "spark.sql.streaming.metricsEnabled": "true",
+    "spark.sql.shuffle.partitions": "8",  # sized for ~100 msg/s micro-batches; 200 (the default) meant 200 tiny tasks
 }
 
 

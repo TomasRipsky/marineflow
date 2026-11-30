@@ -34,6 +34,7 @@ x-stream: &stream
   image: marineflow-spark:3.5.0
   profiles: ["streams"]
   restart: unless-stopped
+  init: true    # tini as PID 1: forwards signals and turns a JVM crash into a container exit Docker restarts
   stop_grace_period: 60s
   entrypoint: ["/bin/sh", "-c"]
   depends_on:
@@ -101,7 +102,7 @@ services:
     environment:
       <<: *stream-env
       STREAM: bronze_metadata
-      SPARK_MASTER: local[1]
+      SPARK_MASTER: local[2]
       DRIVER_MEMORY: 512m
 
   stream-silver-metadata:
@@ -111,7 +112,7 @@ services:
     environment:
       <<: *stream-env
       STREAM: silver_metadata
-      SPARK_MASTER: local[1]
+      SPARK_MASTER: local[2]
       DRIVER_MEMORY: 512m
 
   stream-hot-alerts:

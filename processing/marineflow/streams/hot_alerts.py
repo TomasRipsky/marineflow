@@ -5,7 +5,7 @@ from marineflow.transforms.hot import alerts
 
 NAME = "hot_alerts"
 APP_NAME = "MarineFlow-Hot-Alerts"
-SPARK_CONF = {"spark.sql.shuffle.partitions": "4"}
+SPARK_CONF = {}
 
 
 def start(spark, cfg):

@@ -16,8 +16,11 @@ def writer_id(stream: str, checkpoint: str) -> str:
 def append(df, path: str, partition_cols: Sequence[str], app_id: str, version: int) -> None:
     """Append one micro-batch exactly once: Delta records (app_id, version) in the same commit and
     skips a later write whose version is not higher, so a batch replayed after a crash adds nothing.
-    app_id comes from writer_id() and version is the foreachBatch epoch id."""
-    (df.write.format("delta").mode("append").partitionBy(*partition_cols)
+    app_id comes from writer_id() and version is the foreachBatch epoch id.
+
+    A micro-batch is small (a few thousand rows), so it is written as one file per partition; the
+    hourly OPTIMIZE of run.py maintain merges those files."""
+    (df.coalesce(1).write.format("delta").mode("append").partitionBy(*partition_cols)
      .option("txnAppId", app_id).option("txnVersion", version)
      .save(path))
 

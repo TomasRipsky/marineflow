@@ -177,8 +177,8 @@ OOM, a crash or a bad batch in one stream stops only that stream. What changes i
 |---|---|---|---|
 | bronze_positions | `stream-bronze-positions` | `local[2]` | 1g |
 | silver_positions | `stream-silver-positions` | `local[2]` | 1g |
-| bronze_metadata | `stream-bronze-metadata` | `local[1]` | 512m |
-| silver_metadata | `stream-silver-metadata` | `local[1]` | 512m |
+| bronze_metadata | `stream-bronze-metadata` | `local[2]` | 512m |
+| silver_metadata | `stream-silver-metadata` | `local[2]` | 512m |
 | hot_alerts | `stream-hot-alerts` | `local[2]` | 1g |
 
 - **Supervision by Docker, per stream.** Each service runs `spark-submit ... run.py <stream>` as its **command**
@@ -188,8 +188,9 @@ OOM, a crash or a bad batch in one stream stops only that stream. What changes i
 - **The services sit under a Compose profile `streams`**, so a plain `docker compose up -d` does not start them.
   The old five services are not modified.
 - **Memory stays roughly where it is today** (about 9 GiB in all). That is the price of isolation, and the owner
-  accepted it. The new code trims it where it is free: driver memory per stream from the table above, `local[1]` for
-  the low-volume metadata streams, and no idle `sleep infinity` containers in the new layout. G3 reports the
+  accepted it. The new code trims it where it is free: driver memory per stream from the table above and no idle
+  `sleep infinity` containers in the new layout. (`local[1]` for the metadata streams was tried and measured too
+  slow: 25-45 s per 30 s batch.) Measured in the first live run: about 6 GiB for the five streams and maintenance. G3 reports the
   measured figures, taken from `docker stats` and not from the driver heap, because the Python workers in
   `local[N]` live outside it.
 - **Grouping is possible, not default.** `run.py` accepts several names (`run.py bronze_metadata silver_metadata`)
