@@ -6,7 +6,7 @@
 ![Kafka](https://img.shields.io/badge/Apache%20Kafka-3.7-231F20?logo=apachekafka&logoColor=white)
 ![Spark](https://img.shields.io/badge/Spark-3.5%20Structured%20Streaming-E25A1C?logo=apachespark&logoColor=white)
 ![Delta Lake](https://img.shields.io/badge/Delta%20Lake-3.2-00ADD4)
-![dbt](https://img.shields.io/badge/dbt-BigQuery%201.8-FF694B?logo=dbt&logoColor=white)
+![dbt](https://img.shields.io/badge/dbt-BigQuery%201.12-FF694B?logo=dbt&logoColor=white)
 ![Airflow](https://img.shields.io/badge/Airflow-2.8-017CEE?logo=apacheairflow&logoColor=white)
 ![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A51.6-7B42BC?logo=terraform&logoColor=white)
 
@@ -24,7 +24,7 @@
 | **Lake** | Bronze, Silver and two reject tables in Delta Lake on GCS; exactly-once appends; hourly OPTIMIZE, daily VACUUM; read by BigQuery as BigLake tables |
 | **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **65 data tests**, unit tests, enforced contracts |
 | **Orchestration** | 1 Airflow DAG, hourly, 11 tasks |
-| **Quality** | **259 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
+| **Quality** | **262 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
 | **Infrastructure** | Terraform (IAM, GCS, BigQuery and its lake connection), 15 Docker Compose services |
 | **Reference data** | 291 MID codes → 228 flag states (the full ITU table) · 79 AIS ship-type codes → 11 categories · 13 navigation statuses · 15 port zones · 11 ocean boxes → 7 regions |
 
@@ -234,7 +234,7 @@ cd ingestion/ais_producer && python main.py
 
 | Check | What it covers | Where |
 |---|---|---|
-| **259 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
+| **262 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
 | **1 Spark smoke test** (`tests/smoke/`) | The package in the project image: every transform, a backfill into Delta, `maintain --once` | Local, in the Spark image |
 | **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **65 data tests** after every hourly run | CI, Airflow |
 
@@ -243,7 +243,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q                      # needs Java 17 for the Spark tests; -m "not spark" skips them
 ```
 
-CI (`.github/workflows/ci.yml`) runs on every push: Python 3.8 compatibility of the package (`vermin`), byte-compile, the full test suite with Spark, and `dbt parse` with the dbt version Airflow uses (1.8.2). `pages.yml` publishes `site/`.
+CI (`.github/workflows/ci.yml`) runs on every push: Python 3.8 compatibility of the package (`vermin`), byte-compile, the full test suite with Spark, and `dbt parse` with the dbt version Airflow uses (`requirements-dbt.txt`: dbt-core 1.12.7, dbt-bigquery 1.12.4). `pages.yml` publishes `site/`.
 
 ---
 

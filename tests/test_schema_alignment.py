@@ -78,9 +78,7 @@ def dbt_columns():
     wanted["vessel_positions_clean"] |= set(re.findall(r"\bp\.(\w+)", positions))
     metadata = (STAGING / "stg_vessel_metadata.sql").read_text()
     final_select = metadata.rsplit("select", 1)[1].split("from ranked", 1)[0]
-    computed = set(re.findall(r"\)\s+as\s+(\w+)", metadata))
-    selected = {re.match(r"\s*(\w+)", item).group(1) for item in final_select.split(",")}
-    wanted["vessel_metadata"] |= selected - computed
+    wanted["vessel_metadata"] |= set(re.findall(r"\br\.(\w+)", final_select))
     return wanted
 
 

@@ -87,6 +87,14 @@
   }
   hbars("flags", D.flags, function (r) { return countryName(r.k) + " <span style='color:var(--mist)'>" + r.k + "</span>"; });
   hbars("types", D.types, function (r) { return pretty(r.k); });
+  if (D.unknown_types) {
+    $("types-note").innerHTML = "<b>Why \"Unknown\"?</b> AIS sends a ship's position every few seconds but its identity, " +
+      "type included, in a separate static message every few minutes. Of the unknown ships, <b>" + fmt(D.unknown_types.no_static) +
+      "</b> sent no static message in this " + "window (many only crossed receiver coverage for a few pings) and <b>" +
+      fmt(D.unknown_types.type_zero) + "</b> declared AIS type 0, \"not available\". A later type 0 never erases a type " +
+      "a ship declared before. Over a multi-day run the first group shrinks, because staging keeps a ship's last static " +
+      "message for 90 days.";
+  }
   hbars("regions", D.regions, function (r) { return pretty(r.k); });
   hbars("anomalies", D.anomaly_buckets, function (r) { return "<code>" + r.k + "</code>"; });
 

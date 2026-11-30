@@ -94,6 +94,14 @@ def main():
     data["types"] = num(run(f"""
         SELECT vessel_type k, COUNT(*) n FROM {gold}.vessel_activity_summary` WHERE date_day = '{day}'
         GROUP BY 1 ORDER BY 2 DESC LIMIT 8"""), "n")
+    # Why a vessel has no type: it never sent a static message in the window, or only declared AIS type 0.
+    data["unknown_types"] = num(run(f"""
+        WITH v AS (SELECT DISTINCT mmsi FROM {gold}.vessel_activity_summary`
+                   WHERE date_day = '{day}' AND vessel_type = 'unknown'),
+             m AS (SELECT mmsi, COUNTIF(vessel_type_normalized != 'unknown') AS known
+                   FROM `{args.project}.marineflow_silver.vessel_metadata` GROUP BY mmsi)
+        SELECT COUNTIF(m.mmsi IS NULL) AS no_static, COUNTIF(m.known = 0) AS type_zero
+        FROM v LEFT JOIN m USING (mmsi)"""), "no_static", "type_zero")[0]
     # five-minute buckets (the key keeps its old name, "minutes")
     data["minutes"] = num(run(f"""
         SELECT FORMAT_TIMESTAMP('%H:%M', TIMESTAMP_SECONDS(300 * DIV(UNIX_SECONDS(event_timestamp), 300))) t, COUNT(*) n

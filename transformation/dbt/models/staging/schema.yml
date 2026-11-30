@@ -3,10 +3,14 @@ version: 2
 models:
   - name: stg_vessel_metadata
     description: >
-      Latest static data per MMSI from the last `metadata_lookback_days` of Silver metadata. Tie rule, in order:
-      latest processing_timestamp; a known type before 'unknown'; then vessel_type_normalized, imo_number, callsign,
-      destination_clean and _silver_batch_id ascending, so the same input always gives the same row.
-      `has_conflicting_types` marks MMSIs that reported more than one type in that window (shared or reused MMSIs).
+      Latest static data per MMSI from the last `metadata_lookback_days` of Silver metadata. vessel_type_normalized
+      is the latest KNOWN type: a later message with AIS type 0 ('not available') does not erase a type the vessel
+      declared before, and 'unknown' means it never declared one in the window (or never sent static data, for
+      positions without a match here). The other fields come from the latest message; tie rule, in order: latest
+      processing_timestamp, a known type before 'unknown', then vessel_type_normalized, imo_number, callsign,
+      destination_clean and _silver_batch_id ascending. `has_conflicting_types` marks MMSIs that declared two or more
+      different known types in that window (shared or reused MMSIs). Silver metadata has no message time, so
+      "latest" is arrival order (processing_timestamp).
     columns:
       - name: mmsi
         tests: [unique, not_null]
