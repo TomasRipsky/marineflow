@@ -14,8 +14,8 @@ What the data sources really expose (measured against a running stack, not assum
   * Spark drivers (Prometheus): metrics_local_<appId>_driver_spark_streaming_<query>_<metric>, where
     <metric> is inputRate_total_Value, processingRate_total_Value or latency_Value, plus
     metrics_local_<appId>_driver_jvm_heap_{used,max}_Value. Series carry the labels job, job_role
-    (bronze | silver | hot) and entity (positions | metadata | alerts). The rate and latency series only
-    exist for jobs started with --conf spark.sql.streaming.metricsEnabled=true. The scrape jobs are the
+    (bronze | silver | hot) and entity (positions | metadata | alerts). The rate and latency series exist
+    because processing/marineflow/spark.py sets spark.sql.streaming.metricsEnabled. The scrape jobs are the
     five streams, named stream-*.
   * kafka-exporter (Prometheus): kafka_brokers, kafka_topic_partitions and
     kafka_topic_partition_{current,oldest}_offset, all labelled by topic. It exposes NO
@@ -382,8 +382,9 @@ def spark_dashboard():
     d = Dashboard("marineflow-spark", "MarineFlow: Spark streaming",
                   "Throughput, latency and memory of the Spark Structured Streaming jobs.", templating=[job_var])
     j = ', job=~"$job"'
-    d.add(text("", "## Spark Structured Streaming\nEvery job runs on a **30-second trigger**. Rate and latency series "
-                   "require `--conf spark.sql.streaming.metricsEnabled=true`; without it these panels stay empty.",
+    d.add(text("", "## Spark Structured Streaming\nEvery stream runs in its own container on a **30-second trigger**. "
+                   "Rate and latency come from Spark's streaming metrics (`spark.sql.streaming.metricsEnabled`, set in "
+                   "`processing/marineflow/spark.py`).",
                0, 0, 24, 3))
 
     d.add(stat("Input rate", "sum(%s)" % spark("inputRate_total_Value", j), 0, 3, w=6, suffix=" rows/s",

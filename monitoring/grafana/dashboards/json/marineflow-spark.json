@@ -79,7 +79,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "## Spark Structured Streaming\nEvery job runs on a **30-second trigger**. Rate and latency series require `--conf spark.sql.streaming.metricsEnabled=true`; without it these panels stay empty."
+        "content": "## Spark Structured Streaming\nEvery stream runs in its own container on a **30-second trigger**. Rate and latency come from Spark's streaming metrics (`spark.sql.streaming.metricsEnabled`, set in `processing/marineflow/spark.py`)."
       },
       "id": 1,
       "datasource": {
