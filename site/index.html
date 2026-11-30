@@ -21,6 +21,7 @@
     <a href="#monitoring">Monitoring</a>
     <a href="#architecture">Architecture</a>
     <a href="#results">Analytics</a>
+    <a href="#dq">Data quality</a>
     <a href="#decisions">Decisions</a>
     <a href="#quality">Quality</a>
     <a class="gh" href="https://github.com/TomasRipsky/marineflow">GitHub ↗</a>
@@ -44,7 +45,7 @@
   <div class="hero-copy">
     <p class="eyebrow">Real-time monitoring · analytics · live AIS feed</p>
     <h1>Watch the world's ships <em>in real time</em>. Understand them <em>over time</em>.</h1>
-    <p class="lede">MarineFlow ingests every ship position broadcast worldwide. A monitoring layer shows traffic, alerts and the health of the pipeline itself within seconds; an analytics layer turns the same stream into hourly vessel activity, port traffic and a 30-day risk score.</p>
+    <p class="lede">MarineFlow ingests every ship position broadcast worldwide. A monitoring layer shows traffic, alerts and the health of the pipeline itself within seconds; an analytics layer keeps every position in a Delta Lake and turns it into hourly, tested vessel activity, port traffic, behaviour detectors and a daily risk score.</p>
     <div class="stats" id="hero-stats" aria-live="polite"></div>
     <p class="snapshot" id="snapshot-note"></p>
   </div>
@@ -57,14 +58,14 @@
       <article class="card hot">
         <span class="tag">Monitoring layer · real time</span>
         <h3>See the fleet and the pipeline as it happens</h3>
-        <p>Spark Structured Streaming cleans every position within seconds. Grafana shows live traffic on a map, the alerts being raised, throughput per Kafka topic and the health of each job. A stateful Spark job compares every position with the previous one and publishes an alert on <code>vessel-alerts</code> when a ship jumps, accelerates absurdly or goes silent: Kafka to Kafka, with no warehouse in the way.</p>
-        <ul class="facts"><li>Four Grafana dashboards, generated from code</li><li>Per-vessel state: <code>applyInPandasWithState</code></li><li>Monitors the pipeline too: Kafka, Spark, JVM</li></ul>
+        <p>Five Spark Structured Streaming streams, one container each, process every position within seconds; Docker restarts a failed stream alone, from its checkpoint. A stateful stream compares each position with the vessel's previous one and publishes an alert on <code>vessel-alerts</code> (<code>SPEED_MISMATCH</code>, <code>OVER_SPEED_LIMIT</code>, <code>SUDDEN_SPEED_CHANGE</code>, <code>AIS_GAP</code>): Kafka to Kafka, with no warehouse in the way. Grafana shows the traffic, the alerts and the health of every stream.</p>
+        <ul class="facts"><li><span data-fact="streams">5</span> streams from one Python package</li><li>Per-vessel state: <code>applyInPandasWithState</code></li><li>Four Grafana dashboards, generated from code</li></ul>
       </article>
       <article class="card cold">
         <span class="tag">Analytics layer · hourly</span>
         <h3>Understand behaviour over time</h3>
-        <p>The same positions are archived as Parquet in Google Cloud Storage, read through BigQuery external tables and modelled by dbt into seven gold tables: vessel activity, port traffic, dark events, speed anomalies, loitering, erratic course and a 30-day risk score. Airflow runs it every hour.</p>
-        <ul class="facts"><li>Bronze → Silver → Gold (medallion)</li><li>Incremental merges with surrogate keys</li><li><span data-fact="dbt_tests">104</span> dbt data tests after each run</li></ul>
+        <p>Bronze and Silver are Delta Lake tables on Google Cloud Storage, appended exactly once and compacted every hour. BigQuery reads them in place as BigLake tables, and dbt models them through staging and intermediate layers into eight gold tables: vessel activity, port traffic, dark events, speed anomalies, loitering, erratic course, a daily risk score and data-quality metrics. Airflow runs it every hour.</p>
+        <ul class="facts"><li>Bronze → Silver → staging → intermediate → gold</li><li>Contracts, unit tests, stored test failures</li><li><span data-fact="dbt_tests">65</span> dbt data tests after each run</li></ul>
       </article>
     </div>
   </div>
@@ -80,16 +81,16 @@
 <section id="architecture" class="wrap">
   <h2>Architecture</h2>
   <p class="sub">Everything runs locally in Docker Compose except storage and the warehouse, which are real Google Cloud services provisioned with Terraform.</p>
-  <figure class="paper"><img src="assets/img/architecture.svg" alt="Architecture diagram: producer, Kafka, hot path and cold path, GCS, BigQuery, dbt, Airflow, monitoring" loading="lazy"></figure>
+  <figure class="paper"><img src="assets/img/architecture.svg" alt="Architecture diagram: producer, Kafka, five Spark streams, Delta Lake on GCS, BigLake tables, dbt, Airflow, monitoring" loading="lazy"></figure>
   <div class="counters">
-    <div><b data-fact="services">14</b><span>Docker services</span></div>
+    <div><b data-fact="services">15</b><span>Docker services</span></div>
     <div><b data-fact="topics">6</b><span>Kafka topics</span></div>
-    <div><b>5</b><span>Spark streaming jobs</span></div>
-    <div><b data-fact="gold_models">7</b><span>gold models</span></div>
-    <div><b data-fact="dag_tasks">9</b><span>Airflow tasks</span></div>
+    <div><b data-fact="streams">5</b><span>Spark streams</span></div>
+    <div><b data-fact="gold_models">8</b><span>gold models</span></div>
+    <div><b data-fact="dag_tasks">11</b><span>Airflow tasks</span></div>
   </div>
   <h3 class="mt">The medallion layers</h3>
-  <figure class="paper"><img src="assets/img/medallion.svg" alt="Bronze, silver and gold layers and what each one adds" loading="lazy"></figure>
+  <figure class="paper"><img src="assets/img/medallion.svg" alt="Bronze and Silver Delta tables and the dbt gold models, and what each layer adds" loading="lazy"></figure>
 </section>
 
 <section id="results" class="band">
@@ -107,7 +108,7 @@
       <div class="panel">
         <h3>Ingestion <small>positions per 5 minutes</small></h3>
         <div id="timeline" class="bars v"></div>
-        <p class="note">A continuous run of the live feed, about 5,000 positions a minute, with three gaps (29, 3 and 4 minutes) where the stack was restarted. Before the Docker VM was given more memory the Spark jobs were killed more than once; see <a href="#limits">limits</a>.</p>
+        <p class="note">A continuous run of the live feed, about 5,000 positions a minute, with three gaps (29, 3 and 4 minutes) where the stack was restarted. Silver was later rebuilt from Bronze by the new package; the dbt coverage model knows those gaps were the pipeline's, not the ships'.</p>
       </div>
 
       <div class="panel">
@@ -125,21 +126,27 @@
         <div id="regions" class="bars h"></div>
       </div>
 
+      <div class="panel">
+        <h3>Speed anomalies by type <small>gold, one row per step between pings</small></h3>
+        <div id="anomalies" class="bars h"></div>
+        <p class="note"><code>POSITION_JUMP</code> and <code>SOG_GLITCH</code> are data errors: kept for data quality, never counted in the risk score.</p>
+      </div>
+
       <div class="panel wide">
         <h3>Port traffic <small>gold, one day, inside the 15 monitored port zones</small></h3>
         <div class="tablewrap"><table id="ports"></table></div>
       </div>
 
       <div class="panel wide">
-        <h3>Risk score <small>built for a 30-day window; here it covers the hours of this run</small></h3>
+        <h3>Risk score <small>per vessel and data day over the trailing 30 days; here the window holds the hours of this run</small></h3>
         <div class="tablewrap"><table id="risk"></table></div>
-        <p class="note">A pipeline output, not an accusation. The score is dominated by the speed-anomaly detector, and an anomaly can come from the data instead of the ship, which is exactly why the next section matters.</p>
+        <p class="note">A documented heuristic, not an accusation: points per event (an AIS gap 5-15, a speed mismatch 15, a speed over the type's limit 5, a sudden speed change 2, a loitering session 3), capped at 100. The top of the list is ferries, tugs and special craft that change speed all day, which is what a heuristic without a real port catalogue does.</p>
       </div>
 
       <div class="panel wide">
-        <h3>The hourly run <small>Airflow, nine tasks</small></h3>
+        <h3>The hourly run <small>Airflow</small></h3>
         <div id="dag-shot"></div>
-        <p class="note">The staging view is rebuilt first, then four models run in parallel, the erratic-course and risk-score models follow, and the dbt tests close the run.</p>
+        <p class="note">Silver freshness first, then staging and the intermediate models, four gold models in parallel, erratic course and the risk score, and the dbt tests close the run. The screenshot predates the intermediate and freshness tasks.</p>
       </div>
     </div>
   </div>
@@ -147,7 +154,7 @@
 
 <section id="case" class="wrap">
   <h2>Case file: one identifier, two places at once</h2>
-  <p class="sub">The single fastest “impossible speed” the pipeline flagged in this run. Names are left out on purpose.</p>
+  <p class="sub">The single fastest position jump in this run. Names are left out on purpose.</p>
   <div class="case">
     <div class="casemap"><svg id="casemap" viewBox="0 0 600 320" role="img" aria-label="Two positions of the same identifier, one in California and one in Florida, seconds apart"></svg></div>
     <div class="casetext" id="casetext"></div>
@@ -159,14 +166,14 @@
     <h2>Design decisions worth explaining</h2>
     <div class="three">
       <article class="card">
-        <h3>A compaction that cannot lose data</h3>
-        <p>The first version read a Silver partition and overwrote the same path. Measured in the Spark image: <b>6 files and 600 rows became 0 and 0</b>, while a catch-all <code>except</code> reported a warning. It was removed.</p>
-        <p>The replacement snapshots the partition, stages the result outside the table prefix, verifies it, commits through a manifest, and rolls forward after a crash. Late files are never read or deleted.</p>
+        <h3>Exactly-once into the lake</h3>
+        <p>A stream killed between a batch's write and its checkpoint replays that batch: the first long run left <b>999 duplicate positions</b> in Bronze and 981 in Silver.</p>
+        <p>Bronze and Silver are now Delta tables, and every micro-batch append carries the stream's id and the batch number. Delta skips a version it has already committed, so a replay adds nothing; staging deduplicates what Kafka repeats.</p>
       </article>
       <article class="card">
         <h3>Tests that check the seams</h3>
-        <p>Most bugs here were not inside a layer but between two. So the tests compare layers: Terraform external-table schemas against what the Spark jobs write, the DAG against the dbt models, Compose against the variables the code reads, and the README's numbers against the repository.</p>
-        <p>The smoke tests run on real Spark, because a fake had hidden a crash that only real Spark produced.</p>
+        <p>Most bugs here were not inside a layer but between two. So the tests compare layers: Terraform BigLake tables against the package's paths, the columns dbt reads against what Silver writes, hot path thresholds against the dbt vars, the DAG against the models, and the README's numbers against the repository.</p>
+        <p>The transforms are tested on real local Spark, because a fake had once hidden a crash that only real Spark produced.</p>
       </article>
       <article class="card">
         <h3>Dashboards as code</h3>
@@ -179,45 +186,67 @@
       <table class="log">
         <thead><tr><th>Problem</th><th>How it was found</th><th>Fix</th></tr></thead>
         <tbody>
-          <tr><td>Five gold models failed at once with <code>Name nearest_port not found</code></td><td>The first end-to-end run. dbt never rebuilds a view that is only referenced, so a renamed Silver column left a stale staging view</td><td>A <code>dbt_staging</code> task before every model</td></tr>
+          <tr><td>21.9% of positions had no flag state</td><td>Measuring nulls per layer: the MID table held 65 codes</td><td>The full ITU table, 291 codes: 0.15%</td></tr>
+          <tr><td>21,718 AIS gaps in two days, and a 58-day “gap”</td><td>The first incremental run after a pause: every vessel got a gap spanning our own outage</td><td>A coverage model: only silences the pipeline fully observed count</td></tr>
+          <tr><td>501 of 634 “sudden speed changes” were not real</td><td>Comparing reported SOG with the track: the transponder reading jumped, the ship did not</td><td><code>SOG_GLITCH</code>, kept out of the risk score; same gate in the hot path</td></tr>
+          <tr><td>Heading changes over 180°</td><td>The distribution of the delta: 359° to 1° is a 2° turn</td><td>Smallest angle</td></tr>
+          <tr><td>Every stream wrote 200 small files per batch and Silver stalled</td><td>The live run of the new package</td><td>One file per partition per batch, hourly OPTIMIZE</td></tr>
           <tr><td>A tile called “Bronze rejects” showed 56–80%</td><td>Sampling 3,000 raw messages: none failed validation. Docker showed the Bronze job <code>OOMKilled</code></td><td>Renamed to “Bronze gap”; described as a lag symptom</td></tr>
           <tr><td>Hot Alerts crashed on the second position of any vessel</td><td>The real-Spark smoke test; Spark hands state over as a tuple, which a fake had hidden</td><td>A <code>namedtuple</code></td></tr>
           <tr><td>Barcelona came out as Atlantic and New York as Pacific</td><td>Checking the 15 major ports by hand</td><td>First match wins, boxes corrected</td></tr>
           <tr><td>The detector tables stayed empty after a green run: 0 speed anomalies in 390,000 positions</td><td>Running the model's SQL by hand found 938. An incremental cutoff of <code>max(...)</code> over an empty table is NULL, and <code>x &gt;= NULL</code> keeps no row</td><td>A <code>coalesce</code> fallback in three models, and a test</td></tr>
-          <tr><td>A dbt task failed once, then passed on retry: <code>Partition keys should be invariant</code></td><td>Spark parks each task's files under <code>_temporary/</code> for a few seconds, and the external tables matched <code>/*</code>. Reproduced 2 of 9 queries</td><td>Patterns end in <code>partition_date=*</code> (0 of 9 after)</td></tr>
           <tr><td>Bronze wrote exactly 33 messages a second against a feed of about 95; BigQuery was 15 minutes stale</td><td>The topic offsets: the cap was 1000 rows per 30-second batch (1000 / 30)</td><td>4000 by default, and a section on sizing it</td></tr>
-          <tr><td>A “speed 102.3 kn” sentinel produced false acceleration alerts</td><td>Hot path test</td><td>AIS “not available” values become null</td></tr>
+          <tr><td>A “speed 102.3 kn” sentinel produced false alerts</td><td>Hot path test</td><td>AIS “not available” values become null</td></tr>
         </tbody>
       </table>
     </div>
   </div>
 </section>
 
+<section id="dq" class="wrap">
+  <h2>Data quality, measured</h2>
+  <p class="sub">The redesign was checked on the production data of the first long run (1,264,863 Bronze positions). Every control is a dbt test, a column or a table you can query.</p>
+  <div class="tablewrap">
+    <table class="log">
+      <thead><tr><th>Measure</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>
+        <tr><td>Silver rows</td><td>built per micro-batch, replays included</td><td>1,263,864: Bronze minus exactly its 999 replay duplicates</td></tr>
+        <tr><td>Duplicates in Silver</td><td>981</td><td>0</td></tr>
+        <tr><td>Positions without a flag state</td><td>21.9%</td><td>0.15%</td></tr>
+        <tr><td>False heading changes over 180°</td><td>present</td><td>0</td></tr>
+        <tr><td>Sudden speed changes that were SOG glitches (test sample)</td><td>counted as behaviour</td><td>501 of 634 reclassified</td></tr>
+        <tr><td>False AIS gaps from our own outages</td><td>21,718</td><td>0</td></tr>
+        <tr><td>Production dbt build</td><td></td><td>84 of 84 on the full refresh; incremental: 76 passed, 2 expected warnings</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Controls: rejected rows with a reason in Bronze, <code>dq_flags</code> in Silver, deduplication in staging, Silver freshness, an hourly Bronze vs Silver reconciliation, a volume anomaly test, a coverage model, enforced contracts, unit tests for every detector, failing rows stored in <code>marineflow_dq</code>, and one row of health metrics per day in <code>dq_daily_metrics</code>.</p>
+</section>
+
 <section id="quality" class="wrap">
   <h2>Quality</h2>
   <div class="counters big">
-    <div><b data-fact="unit_tests">107</b><span>unit tests</span></div>
-    <div><b data-fact="smoke_tests">3</b><span>Spark smoke tests</span></div>
-    <div><b data-fact="dbt_tests">104</b><span>dbt data tests</span></div>
+    <div><b data-fact="unit_tests">259</b><span>unit tests</span></div>
+    <div><b data-fact="smoke_tests">1</b><span>Spark smoke test</span></div>
+    <div><b data-fact="dbt_tests">65</b><span>dbt data tests</span></div>
     <div><b>CI</b><span>on every push</span></div>
   </div>
   <div class="two">
     <div class="card">
       <h3>Verified</h3>
       <ul class="check yes">
-        <li>Unit tests locally and in GitHub Actions</li>
-        <li>Hot path and compaction on real Spark 3.5 in the project image</li>
+        <li>Unit tests, transforms included, on real Spark locally and in GitHub Actions; the package smoke test in the project image</li>
         <li><code>dbt parse</code> with the same dbt version as Airflow</li>
-        <li>A continuous run of the live feed: 4 h 25 min, 1.26 million positions. Bronze holds every position that entered Kafka, Silver all but 26 of them, the dead-letter queue stayed empty and no job crashed once the Docker memory was sized</li>
-        <li>Every Airflow run since the fixes found along the way finished with all nine tasks green, and all seven gold tables are populated except the erratic-course detector</li>
+        <li>A continuous run of the live feed: 4 h 25 min, 1.26 million positions, nothing in the dead-letter queue</li>
+        <li>Silver rebuilt from that Bronze with the new package; the production dbt build green (84 of 84)</li>
+        <li>A live run of the new streams: they resumed the old Bronze checkpoints with no loss, five streams and maintenance fit in about 6 GiB (the old jobs needed about 9), and killing one stream's JVM restarted only that container</li>
       </ul>
     </div>
     <div class="card">
       <h3>Not verified yet</h3>
       <ul class="check no">
-        <li>Anything over days: the 30-day risk score, and the erratic-course detector (more than 10 sharp turns in a day), need weeks of data</li>
-        <li>The compaction against the real bucket (<code>--dry-run</code> first)</li>
-        <li>Exactly-once delivery: a job that dies mid-batch replays it (see the limits below)</li>
+        <li>A multi-day run: the 30-day risk window and erratic course over weeks</li>
+        <li>Alert thresholds tuned against weeks of real traffic</li>
       </ul>
     </div>
   </div>
@@ -226,10 +255,10 @@
 <section id="limits" class="wrap">
   <h2>Limits, stated plainly</h2>
   <ul class="limits">
-    <li><b>Spark runs in local mode</b>, one container per job, started and restarted by a small shell script. The five jobs plus Kafka, Airflow and Grafana need about 9 GiB of Docker memory (the default is 7.75): below that the kernel silently kills a job. Production would use Dataproc or GKE.</li>
-    <li><b>The reference lookups are coarse.</b> Flags come from 65 MID codes (35 countries); ports are 15 bounding boxes; ocean regions are boxes too.</li>
-    <li><b>No ship-to-ship transfer detection.</b> An earlier flag could never be true and was removed instead of kept as decoration.</li>
-    <li><b>At-least-once, not exactly-once.</b> After a job was killed between writing a batch and saving its checkpoint, the batch was replayed: 999 duplicate positions out of 1.26 million (0.08%) in Bronze, 981 in Silver. Silver deduplicates and computes deltas per micro-batch, not across batches, so they reach the analytics. There is a written plan to fix it.</li>
+    <li><b>Spark runs in local mode</b>, one container per stream, supervised by Docker. Production would use Dataproc or Kubernetes.</li>
+    <li><b>Port zones are 15 bounding boxes.</b> “Outside ports” means outside these 15; a real port catalogue would sharpen loitering, erratic course and the risk score. Ocean regions are boxes too.</li>
+    <li><b>Class A position reports only</b>, and only what aisstream.io's terrestrial receivers hear: far offshore a vessel goes silent for the feed, not for the world.</li>
+    <li><b>The risk score is a heuristic</b> with documented weights, not a model trained on known cases.</li>
     <li><b>The rate charts look like a sawtooth.</b> Bronze writes in 30-second micro-batches, so its output arrives in bursts and a one-minute <code>rate()</code> draws them as teeth. The input feed itself is bursty too. It is how the system works, not a measurement error.</li>
     <li><b>aisstream.io is in beta</b>, with no SLA.</li>
   </ul>
@@ -241,7 +270,7 @@
     <p class="sub">There is a runbook that wipes everything and starts from zero, with a check for every layer.</p>
     <pre><code>git clone https://github.com/TomasRipsky/marineflow
 cd marineflow
-python -m unittest discover -s tests     # no Docker, no cloud
+python -m pytest -q                      # no Docker, no cloud (Java 17 for the Spark tests)
 # then follow FRESH_START.md</code></pre>
     <p><a class="btn" href="https://github.com/TomasRipsky/marineflow">View the repository</a> <a class="btn ghost" href="https://github.com/TomasRipsky/marineflow/blob/main/FRESH_START.md">Fresh-start runbook</a> <a class="btn ghost" href="https://github.com/TomasRipsky/marineflow/blob/main/CONTRIBUTING.md">How it is worked on</a></p>
   </div>
@@ -251,7 +280,7 @@ python -m unittest discover -s tests     # no Docker, no cloud
 
 <footer>
   <div class="wrap">
-    <span>Python · Apache Kafka · Spark Structured Streaming · GCS · BigQuery · dbt · Airflow · Terraform · Prometheus · Grafana</span>
+    <span>Python · Apache Kafka · Spark Structured Streaming · Delta Lake · GCS · BigQuery · dbt · Airflow · Terraform · Prometheus · Grafana</span>
     <span id="footer-note"></span>
   </div>
 </footer>

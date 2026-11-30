@@ -88,6 +88,7 @@
   hbars("flags", D.flags, function (r) { return countryName(r.k) + " <span style='color:var(--mist)'>" + r.k + "</span>"; });
   hbars("types", D.types, function (r) { return pretty(r.k); });
   hbars("regions", D.regions, function (r) { return pretty(r.k); });
+  hbars("anomalies", D.anomaly_buckets, function (r) { return "<code>" + r.k + "</code>"; });
 
   /* tables ----------------------------------------------------------- */
   (function ports() {
@@ -104,12 +105,12 @@
 
   (function risk() {
     var t = $("risk");
-    t.innerHTML = "<thead><tr><th>Vessel</th><th>Flag</th><th>Type</th><th class='n'>Dark events</th><th class='n'>Speed anomalies</th><th class='n'>Spoofing</th><th class='n'>Loitering</th><th class='n'>Score</th></tr></thead>";
+    t.innerHTML = "<thead><tr><th>Vessel</th><th>Flag</th><th>Type</th><th class='n'>Dark events</th><th class='n'>Speed anomalies</th><th class='n'>Speed mismatches</th><th class='n'>Loitering</th><th class='n'>Points</th><th class='n'>Score</th></tr></thead>";
     var body = el("tbody");
     D.top_risk.forEach(function (r) {
-      var cls = r.risk_score >= 25 ? "r25" : r.risk_score >= 20 ? "r20" : "r10";
+      var cls = r.risk_score >= 75 ? "r25" : r.risk_score >= 40 ? "r20" : "r10";
       body.appendChild(el("tr", "", "<td style='font-family:var(--mono)'>" + r.mmsi + "</td><td>" + r.flag_country + "</td><td>" + pretty(r.t) + "</td><td class='n'>" + r.dark +
-        "</td><td class='n'>" + r.speed + "</td><td class='n'>" + r.spoof + "</td><td class='n'>" + r.loiter + "</td><td class='n'><span class='pill " + cls + "'>" + r.risk_score + "</span></td>"));
+        "</td><td class='n'>" + r.speed + "</td><td class='n'>" + r.mismatch + "</td><td class='n'>" + r.loiter + "</td><td class='n'>" + fmt(r.points) + "</td><td class='n'><span class='pill " + cls + "'>" + r.risk_score + "</span></td>"));
     });
     t.appendChild(body);
   })();
@@ -154,11 +155,11 @@
     var sameLon = Math.abs(p[1].lon - p[0].lon) < 0.01, sameLat = Math.abs(p[1].lat - p[0].lat) < 0.01;
     var hint = sameLon || sameLat ? " Here the " + (sameLon ? "longitude" : "latitude") + " is identical and only the other coordinate changes, which is what a corrupted position report looks like." : "";
     $("casetext").innerHTML =
-      "<span class='big'>" + fmt(C.speed_knots) + " kn</span><p style='color:var(--mist)'>the speed the pipeline computed for MMSI " + C.mmsi + "</p>" +
+      "<span class='big'>" + fmt(C.speed_knots) + " kn</span><p style='color:var(--mist)'>the speed computed between two pings of MMSI " + C.mmsi + "</p>" +
       "<ol><li>Two position reports with the <b>same identifier</b>, " + dt.toFixed(1) + " seconds apart.</li>" +
       "<li>One is at " + coord(p[0]) + ", the other at " + coord(p[1]) + ": " + fmt(km) + " km apart. " + (sameStatus ? "Both say <b>" + statusOf(p[0]) + "</b>." : "One says <b>" + statusOf(p[0]) + "</b>, the other <b>" + statusOf(p[1]) + "</b>.") + "</li>" +
       "<li>Dividing distance by time gives a figure of the same order (the dbt model counts whole seconds, which is why it is not identical). No ship does that.</li></ol>" +
-      "<p class='verdict'>Several explanations fit: two transmitters sharing one MMSI, a corrupted position report, or deliberate spoofing." + hint + " The detector cannot tell them apart from the data alone, and a single row like this raises a vessel's risk score: the score is a lead to check, not a verdict.</p>";
+      "<p class='verdict'>Several explanations fit: a corrupted position report, two transmitters sharing one MMSI, or deliberate spoofing." + hint + " Any step above 60 kn is classed <code>POSITION_JUMP</code>: bad data, not vessel behaviour, so it is kept for data quality and never counts in the risk score.</p>";
   })();
 
   /* lightbox: click a screenshot to read it at full size; click it again for 1:1, Esc / backdrop / X to close ---- */

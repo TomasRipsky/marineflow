@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" role="img" aria-labelledby="t d">
   <title id="t">MarineFlow architecture</title>
-  <desc id="d">AIS messages flow through Kafka and Spark into a hot path that raises alerts within seconds and a cold path that lands in GCS, BigQuery and dbt gold tables, orchestrated by Airflow and observed with Prometheus and Grafana.</desc>
+  <desc id="d">AIS messages flow through Kafka into five Spark streams: a hot path that raises alerts within seconds, and Bronze and Silver streams that append exactly once to Delta Lake tables on GCS, kept compact by lake-maintenance. BigQuery reads them as BigLake tables; dbt builds staging, intermediate and gold models with data-quality tests, run hourly by Airflow and observed with Prometheus and Grafana.</desc>
   <defs>
     <style>
       text { font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #1f2328; }
@@ -44,7 +44,7 @@
   <rect x="0.6" y="0.6" width="1198.8" height="718.8" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.2"/>
 
   <text class="title" x="24" y="40">MarineFlow</text>
-  <text class="sub" x="24" y="60">Near-real-time AIS pipeline · Lambda architecture: one Kafka, a hot path and a cold path</text>
+  <text class="sub" x="24" y="60">Near-real-time AIS pipeline · 5 Spark streams + lake-maintenance, one container each · Delta Lake · BigLake · dbt</text>
 
   <!-- legend -->
   <g font-size="11.5">
@@ -74,7 +74,7 @@
   <g class="badge"><circle cx="410" cy="116" r="11"/><text x="410" y="120">3</text></g>
 
   <g class="cold"><rect class="box" x="630" y="116" width="170" height="64" rx="9"/>
-    <text class="h c" x="715" y="143">Bronze · Spark</text><text class="s c" x="715" y="162">raw archive + Kafka copy</text></g>
+    <text class="h c" x="715" y="143">Bronze · 2 streams</text><text class="s c" x="715" y="162">Delta + Kafka copy · rejects</text></g>
   <g class="badge"><circle cx="630" cy="116" r="11"/><text x="630" y="120">4</text></g>
 
   <g class="kafka"><rect class="box" x="840" y="116" width="180" height="64" rx="9"/>
@@ -100,15 +100,15 @@
 
   <g class="kafka"><rect class="box" x="200" y="252" width="240" height="64" rx="9"/>
     <text class="h c" x="320" y="274">Kafka · vessel-alerts</text>
-    <text class="s c" x="320" y="290">GPS_SPOOFING · IMPOSSIBLE_SPEED</text><text class="s c" x="320" y="304">SUDDEN_ACCELERATION · AIS_GAP</text></g>
+    <text class="s c" x="320" y="290">SPEED_MISMATCH · OVER_SPEED_LIMIT</text><text class="s c" x="320" y="304">SUDDEN_SPEED_CHANGE · AIS_GAP</text></g>
   <g class="badge hotb"><circle cx="200" cy="252" r="11"/><text x="200" y="256" style="font-size:9.5px">H2</text></g>
 
   <g class="hot"><rect class="box" x="480" y="252" width="200" height="64" rx="9"/>
-    <text class="h c" x="580" y="279">Hot Alerts · Spark</text><text class="s c" x="580" y="298">per-vessel state · gap timeout</text></g>
+    <text class="h c" x="580" y="279">Hot alerts · stream</text><text class="s c" x="580" y="298">per-vessel state · gap timeout</text></g>
   <g class="badge hotb"><circle cx="480" cy="252" r="11"/><text x="480" y="256" style="font-size:9.5px">H1</text></g>
 
   <g class="cold"><rect class="box" x="920" y="252" width="220" height="64" rx="9"/>
-    <text class="h c" x="1030" y="279">Silver · Spark</text><text class="s c" x="1030" y="298">dedup · enrichment · flags · regions</text></g>
+    <text class="h c" x="1030" y="279">Silver · 2 streams</text><text class="s c" x="1030" y="298">enrichment · flags · dq_flags</text></g>
   <g class="badge"><circle cx="920" cy="252" r="11"/><text x="920" y="256">6</text></g>
 
   <path class="hotflow" d="M880,180 L880,216 L580,216 L580,250"/>
@@ -120,19 +120,19 @@
   <text class="bandlabel" x="38" y="398">GOOGLE CLOUD · STORAGE AND WAREHOUSE</text>
 
   <g class="store"><rect class="box" x="730" y="424" width="230" height="66" rx="9"/>
-    <text class="h c" x="845" y="452">Cloud Storage · data lake</text><text class="s c" x="845" y="471">bronze/ · silver/ · Parquet, append-only</text></g>
+    <text class="h c" x="845" y="452">Delta Lake on GCS</text><text class="s c" x="845" y="471">bronze · silver · rejects</text></g>
   <g class="badge"><circle cx="730" cy="424" r="11"/><text x="730" y="428">7</text></g>
 
   <g class="store"><rect class="box" x="470" y="424" width="220" height="66" rx="9"/>
-    <text class="h c" x="580" y="452">BigQuery · external tables</text><text class="s c" x="580" y="471">read the GCS files in place</text></g>
+    <text class="h c" x="580" y="452">BigQuery · BigLake tables</text><text class="s c" x="580" y="471">read the Delta log in place</text></g>
   <g class="badge"><circle cx="470" cy="424" r="11"/><text x="470" y="428">8</text></g>
 
   <g class="cold"><rect class="box" x="220" y="424" width="210" height="66" rx="9"/>
-    <text class="h c" x="325" y="452">dbt · gold models</text><text class="s c" x="325" y="471">7 models · 104 data tests</text></g>
+    <text class="h c" x="325" y="452">dbt · staging → int → marts</text><text class="s c" x="325" y="471">8 gold models · 65 data tests</text></g>
   <g class="badge"><circle cx="220" cy="424" r="11"/><text x="220" y="428">9</text></g>
 
   <g class="store"><rect class="box" x="40" y="424" width="140" height="66" rx="9"/>
-    <text class="h c" x="110" y="452">BigQuery gold</text><text class="s c" x="110" y="471">native tables</text></g>
+    <text class="h c" x="110" y="452">BigQuery gold</text><text class="s c" x="110" y="471">marts · dq failures</text></g>
 
   <path class="flow" d="M728,457 L692,457"/>
   <path class="flow" d="M468,457 L432,457"/>
@@ -141,11 +141,16 @@
   <!-- Bronze -> GCS (archive), Silver -> GCS -->
   <path class="archive" d="M760,180 L760,422"/>
   <path class="flow" d="M1030,316 L1030,457 L962,457"/>
-  <text class="note" x="770" y="360">raw archive (never overwritten)</text>
+  <text class="note" x="770" y="360">exactly-once Delta appends</text>
+
+  <!-- lake maintenance -->
+  <g class="ops"><rect class="box" x="970" y="494" width="195" height="44" rx="9"/>
+    <text class="h c" x="1067" y="512" style="font-size:12px">lake-maintenance</text><text class="s c" x="1067" y="528">OPTIMIZE hourly · VACUUM daily</text></g>
+  <path class="flow" d="M970,516 L900,516 L900,492"/>
 
   <!-- Airflow bar -->
-  <g class="orch"><rect class="box" x="220" y="508" width="470" height="28" rx="14"/>
-    <text class="h c" x="455" y="527" style="font-size:12px">Airflow · hourly at :05 → check Silver is fresh → dbt run → dbt test</text></g>
+  <g class="orch"><rect class="box" x="220" y="508" width="560" height="28" rx="14"/>
+    <text class="h c" x="500" y="527" style="font-size:12px">Airflow · hourly at :05 → freshness → staging → intermediate → marts → dbt test</text></g>
   <path class="orchline" d="M325,508 L325,492"/>
 
   <!-- ========== BAND C: ops ========== -->
@@ -153,11 +158,11 @@
   <text class="bandlabel" x="38" y="590">OBSERVABILITY · QUALITY · INFRASTRUCTURE</text>
 
   <g class="ops"><rect class="box" x="40" y="608" width="270" height="70" rx="9"/>
-    <text class="h c" x="175" y="636">Prometheus + Grafana</text><text class="s c" x="175" y="656">Spark streaming metrics · Kafka lag</text></g>
+    <text class="h c" x="175" y="636">Prometheus + Grafana</text><text class="s c" x="175" y="656">per-stream Spark metrics · Kafka</text></g>
   <g class="ops"><rect class="box" x="335" y="608" width="290" height="70" rx="9"/>
-    <text class="h c" x="480" y="636">107 unit tests + 3 Spark smoke tests</text><text class="s c" x="480" y="656">mappings · hot path · compaction · wiring</text></g>
+    <text class="h c" x="480" y="636">259 unit tests + 1 Spark smoke test</text><text class="s c" x="480" y="656">real Spark · Delta · wiring · numbers</text></g>
   <g class="ops"><rect class="box" x="650" y="608" width="240" height="70" rx="9"/>
     <text class="h c" x="770" y="636">GitHub Actions CI</text><text class="s c" x="770" y="656">compile · tests · dbt parse</text></g>
   <g class="ops"><rect class="box" x="915" y="608" width="245" height="70" rx="9"/>
-    <text class="h c" x="1037" y="636">Terraform</text><text class="s c" x="1037" y="656">GCS · BigQuery · IAM (3 modules)</text></g>
+    <text class="h c" x="1037" y="636">Terraform</text><text class="s c" x="1037" y="656">GCS · BigQuery · BigLake connection · IAM</text></g>
 </svg>
