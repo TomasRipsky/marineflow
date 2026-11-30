@@ -44,6 +44,7 @@ daily_signals as (
 
     union all
 
+    -- Speed anomalies score per episode (a fast run of 20 minutes is one event, not one per step), on the day it began.
     select
         mmsi,
         event_date,
@@ -56,9 +57,13 @@ daily_signals as (
                 when 'OVER_TYPE_LIMIT'     then {{ w.over_type_limit }}
                 when 'SUDDEN_SPEED_CHANGE' then {{ w.sudden_speed_change }}
             end)
-    from {{ ref('vessel_speed_anomalies') }}
-    where event_date >= {{ first_event_date }}
-      and anomaly_type in ('SPEED_MISMATCH', 'OVER_TYPE_LIMIT', 'SUDDEN_SPEED_CHANGE')
+    from (
+        select mmsi, episode_id, any_value(anomaly_type) as anomaly_type, min(event_date) as event_date
+        from {{ ref('vessel_speed_anomalies') }}
+        where event_date >= {{ first_event_date }}
+          and anomaly_type in ('SPEED_MISMATCH', 'OVER_TYPE_LIMIT', 'SUDDEN_SPEED_CHANGE')
+        group by mmsi, episode_id
+    )
     group by mmsi, event_date
 
     union all

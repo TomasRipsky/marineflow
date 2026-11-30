@@ -17,17 +17,9 @@ with steps as (
 type_limits as (
     select vessel_type_normalized, max_speed_knots
     from unnest([
-        struct('cargo' as vessel_type_normalized, 25.0 as max_speed_knots),
-        struct('tanker', 18.0),
-        struct('fishing', 15.0),
-        struct('passenger', 30.0),
-        struct('tug', 14.0),
-        struct('special_craft', 20.0),
-        struct('sailing_or_pleasure', 20.0),
-        struct('high_speed_craft', 50.0),
-        struct('wing_in_ground', 100.0),
-        struct('other', 35.0),
-        struct('unknown', 35.0)
+        {%- for category, limit in var('vessel_type_speed_limits').items() %}
+        struct('{{ category }}' as vessel_type_normalized, {{ limit }} as max_speed_knots){{ ',' if not loop.last }}
+        {%- endfor %}
     ])
 ),
 
@@ -62,6 +54,33 @@ classified as (
                 then 'SOG_GLITCH'
         end as anomaly_type
     from with_limits
+),
+
+-- Episodes (gaps and islands): consecutive anomalous steps of the same vessel and type are one episode. A step of
+-- another type, a normal measurable step, or a silence over speed_episode_break_minutes starts a new one; steps too
+-- short to measure and with no anomaly are skipped. An incremental run starts new episodes at its first day, so an
+-- episode crossing the reprocessed boundary is split in two.
+island_steps as (
+    select
+        *,
+        coalesce(
+            anomaly_type is distinct from lag(anomaly_type) over vessel_track
+            or timestamp_diff(event_timestamp, lag(event_timestamp) over vessel_track, second)
+               > {{ var('speed_episode_break_minutes') }} * 60,
+            true
+        ) as is_episode_start
+    from classified
+    where is_measurable_step or anomaly_type is not null
+    window vessel_track as (partition by mmsi order by event_timestamp)
+),
+
+episodes as (
+    select
+        *,
+        last_value(if(is_episode_start, event_timestamp, null) ignore nulls) over (
+            partition by mmsi order by event_timestamp rows between unbounded preceding and current row
+        ) as episode_start
+    from island_steps
 )
 
 select
@@ -84,6 +103,8 @@ select
     greatest(coalesce(calculated_speed_knots, 0) - type_max_speed, 0) as speed_excess_knots,
     latitude,
     longitude,
-    anomaly_type
-from classified
+    anomaly_type,
+    to_hex(md5(concat(mmsi, anomaly_type, cast(episode_start as string)))) as episode_id,
+    episode_start
+from episodes
 where anomaly_type is not null

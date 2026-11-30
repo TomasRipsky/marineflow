@@ -31,8 +31,27 @@ vars:
   prev_ping_lookback_days: 30        # how far back a vessel's previous ping is looked up: the longest detectable AIS gap
   loiter_lookback_hours: 24
   metadata_lookback_days: 90         # Silver metadata partitions read to resolve a vessel's latest static data
+  speed_episode_break_minutes: 30   # consecutive anomalous steps of one type form one episode unless the track is silent this long
+  # Speed limit per vessel category (knots) for OVER_TYPE_LIMIT / SPEED_MISMATCH. Every category of
+  # processing/marineflow/reference/vessel_types.py needs one (tests/test_reference_mappings.py).
+  # Calibrated on production steps of 2026-10-02 (measurable, not position jumps): each limit sits at or
+  # above the category's p99.9 calculated speed, except where the category's design speed is lower.
+  # special_craft (AIS 33-35, 50-59: pilot, SAR, law enforcement, port tenders) and passenger (fast ferries)
+  # routinely run 30-37 kn, so their limit is 40 kn (it was 20 and 30 kn, and they filled the risk cap).
+  vessel_type_speed_limits:
+    cargo: 25.0
+    tanker: 18.0
+    fishing: 15.0
+    passenger: 40.0
+    tug: 14.0
+    special_craft: 40.0
+    sailing_or_pleasure: 20.0
+    high_speed_craft: 50.0
+    wing_in_ground: 100.0
+    other: 35.0
+    unknown: 35.0
   risk_window_days: 30
-  risk_weights:                      # points per event in vessel_risk_score (capped at 100)
+  risk_weights:                      # points per event in vessel_risk_score (speed anomalies: per episode)
     ais_gap_critical: 15
     ais_gap_high: 10
     ais_gap_medium: 5

@@ -17,28 +17,17 @@ first (safety rules, gotchas), then the item you pick. Each item says where the 
 - The site: `venv/bin/python site/tools/refresh_data.py` (read-only BigQuery), `node site/tools/capture_shots.mjs`
   (stack running with data). Counts in README/site/diagrams are tested (`tests/test_readme.py`, `tests/test_site.py`).
 
-## 1. Risk score saturates at 100 (highest value: it is what the site shows first)
+## 1. Risk score saturates at 100 - done (2026-11-30)
 
-**Measured (score_date 2026-10-02):** 21 vessels at the cap, up to 315 points; the 8 leaders on the site are all 100.
-The capped vessels are special_craft (14), passenger (4), tug (2), fishing (1), with on average 23-40
-`OVER_TYPE_LIMIT` rows each, 0-3 sudden speed changes and no AIS gaps. Points barely depend on how much a vessel
-transmits (corr(points, pings) = 0.2). Two causes:
-
-1. **Events are counted per step, not per episode.** `vessel_speed_anomalies` has one row per step between pings, so a
-   20-minute fast run with 30 s pings is ~40 rows x 5 points. Fix: collapse consecutive anomalous steps of the same
-   type and vessel into one episode (gaps-and-islands over `int_position_steps`, break on a normal step or a silence of
-   `loiter_session_break_minutes`-like var), score episodes. Either a new mart `vessel_speed_episodes` that the risk
-   score reads, or episodes computed inside `vessel_risk_score`; keep the per-step table (useful for analysis).
-2. **Type limits too low for some categories** (`type_limits` CTE in `models/marts/vessel_speed_anomalies.sql`):
-   `special_craft` = 20 kn but AIS 50-59 includes pilot, SAR and law-enforcement boats that routinely exceed it;
-   `passenger` = 30 kn includes fast ferries. Fix: move the limits to a dbt seed or vars (one place, documented
-   source), raise those two or split `special_craft` by AIS code (pilot 50, SAR 51, law enforcement 55 vs the rest).
-   Keep `tests/test_reference_mappings.py` (every category has a limit) passing.
-
-Then reconsider the cap: with episodes, `least(points, 100)` may stop saturating; if not, a bounded transform
-(e.g. `100 * (1 - exp(-points / k))`) ranks vessels instead of tying them. Weights are vars (`risk_weights`).
-**Prove it:** unit test with one long fast run = one episode; distribution of `risk_score` on 2026-10-02 before/after
-(how many at 100, top-8 spread); update the site (risk table and note) and README.
+Speed anomalies now score per episode: `vessel_speed_anomalies` keeps one row per step and adds `episode_id` /
+`episode_start` (gaps and islands; a normal measurable step, another type or a silence over
+`speed_episode_break_minutes` ends an episode), and `vessel_risk_score` counts episodes. Episodes live in the per-step
+mart rather than a new mart: the windows already run there over every step (normal steps are what break an episode),
+and no new table, DAG task or test wiring was needed. Speed limits moved to the var `vessel_type_speed_limits`
+(calibrated on 2026-10-02 steps; special_craft 20 -> 40 kn, passenger 30 -> 40 kn). Production 2026-10-02 before/after:
+vessels at 100: 21 -> 0; max points 315 -> 87; top 8 all 100 -> 87, 86, 80, 65, 60, 51, 50, 49; OVER_TYPE_LIMIT rows
+1,635 -> 249 (93 episodes). `least(risk_points, 100)` is kept; re-check it after the multi-day run (item 3), where 30
+days of events could saturate again (then a bounded transform such as `100 * (1 - exp(-points / k))`).
 
 ## 2. Hot-path alerts are noisy (live run 2026-11-30: 148 SUDDEN_SPEED_CHANGE vs 5 others in 15 min)
 

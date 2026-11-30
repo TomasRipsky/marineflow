@@ -113,7 +113,7 @@
 
   (function risk() {
     var t = $("risk");
-    t.innerHTML = "<thead><tr><th>Vessel</th><th>Flag</th><th>Type</th><th class='n'>Dark events</th><th class='n'>Speed anomalies</th><th class='n'>Speed mismatches</th><th class='n'>Loitering</th><th class='n'>Points</th><th class='n'>Score</th></tr></thead>";
+    t.innerHTML = "<thead><tr><th>Vessel</th><th>Flag</th><th>Type</th><th class='n'>Dark events</th><th class='n'>Speed episodes</th><th class='n'>Of which mismatches</th><th class='n'>Loitering</th><th class='n'>Points</th><th class='n'>Score</th></tr></thead>";
     var body = el("tbody");
     D.top_risk.forEach(function (r) {
       var cls = r.risk_score >= 75 ? "r25" : r.risk_score >= 40 ? "r20" : "r10";

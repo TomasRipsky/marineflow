@@ -11,7 +11,7 @@ CI only parses it (no credentials).
 | `vessel_activity_summary` | How far did a vessel travel today, how fast, how long in port, how many gaps? | mmsi, date_day |
 | `port_traffic` | How many vessels, of which types, used each port zone today? | port_name, date_day |
 | `vessel_dark_events` | When did a vessel go silent for at least `ais_gap_minutes`, and where did it reappear? | one AIS gap |
-| `vessel_speed_anomalies` | Which steps between pings were position jumps, too fast for the vessel type, or sudden speed changes? | one step |
+| `vessel_speed_anomalies` | Which steps between pings were position jumps, too fast for the vessel type, or sudden speed changes? (`episode_id` groups consecutive steps of one anomaly) | one step |
 | `vessel_loitering` | Which vessels idled in one 0.1 degree cell outside port zones, and for how long? | one session |
 | `vessel_erratic_course` | Which vessels made many sharp turns while moving? | mmsi, date_day |
 | `vessel_risk_score` | Which vessels combine the most signals over the last 30 days (0-100)? | mmsi, score_date |

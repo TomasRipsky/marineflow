@@ -228,7 +228,10 @@ models:
       OVER_TYPE_LIMIT (above the type's limit, consistent with the reported SOG), SUDDEN_SPEED_CHANGE (reported SOG
       changed by at least sudden_speed_change_knots and the calculated speed of two consecutive measurable steps
       changed as much), SOG_GLITCH (the reported SOG jumped but the track did not: a transponder reading error, data
-      quality only, excluded from the risk score).
+      quality only, excluded from the risk score). Speed limits per category are the var vessel_type_speed_limits
+      (dbt_project.yml, calibrated on production steps). One row per step; episode_id groups consecutive steps of the
+      same vessel and type (a normal measurable step, another type or a silence over speed_episode_break_minutes ends
+      an episode), which is the unit the risk score counts.
     columns:
       - name: anomaly_id
         data_type: string
@@ -269,6 +272,18 @@ models:
         tests:
           - accepted_values:
               values: [POSITION_JUMP, SOG_GLITCH, SPEED_MISMATCH, OVER_TYPE_LIMIT, SUDDEN_SPEED_CHANGE]
+      - name: episode_id
+        data_type: string
+        description: "md5(mmsi, anomaly_type, episode_start): shared by the steps of one episode."
+        tests: [not_null]
+      - name: episode_start
+        data_type: timestamp
+        description: "event_timestamp of the episode's first step."
+        tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              expression: "<= event_timestamp"
+              name: speed_episode_starts_before_its_steps
     tests:
       - dbt_utils.expression_is_true:
           name: speed_anomaly_type_matches_its_rule
@@ -336,8 +351,11 @@ models:
       rebuilt). Grain: (mmsi, score_date). risk_points is the sum,
       per event, of the weights in the var risk_weights: AIS gap by severity (CRITICAL 15, HIGH 10, MEDIUM 5), gap
       that reappears in another port +8, SPEED_MISMATCH 15, OVER_TYPE_LIMIT 5, SUDDEN_SPEED_CHANGE 2, loitering
-      session 3. POSITION_JUMP and SOG_GLITCH rows are data errors and never count. risk_score = least(risk_points, 100), so it is
-      bounded 0-100 and saturates; compare risk_points to rank vessels above 100.
+      session 3. Speed anomalies count once per episode (episode_id of vessel_speed_anomalies), on the day the episode
+      began: before, one fast run of 20 minutes counted ~40 times and 21 vessels hit the cap on 2026-10-02.
+      POSITION_JUMP and SOG_GLITCH rows are data errors and never count. risk_score = least(risk_points, 100): with
+      episodes the highest score on 2026-10-02 is 87, so the cap no longer ties the leaders; if a longer window
+      saturates it again, compare risk_points (or switch to a bounded transform such as 100 * (1 - exp(-points / k))).
     columns:
       - name: score_id
         data_type: string
@@ -349,7 +367,7 @@ models:
       - {name: last_known_port, data_type: string}
       - {name: dark_events_30d, data_type: int64}
       - {name: port_change_gaps_30d, data_type: int64}
-      - {name: speed_anomalies_30d, data_type: int64, description: "Speed anomalies other than POSITION_JUMP."}
+      - {name: speed_anomalies_30d, data_type: int64, description: "Speed anomaly episodes (SPEED_MISMATCH, OVER_TYPE_LIMIT, SUDDEN_SPEED_CHANGE)."}
       - {name: speed_mismatches_30d, data_type: int64}
       - {name: loiter_events_30d, data_type: int64}
       - {name: risk_points, data_type: int64}
