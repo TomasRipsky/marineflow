@@ -77,6 +77,8 @@ services:
       context: ./processing
     container_name: marineflow-stream-bronze-positions
     command: [*gcs-submit]
+    ports:
+      - "4040:4040"   # Spark UI of the busiest stream
     environment:
       <<: *stream-env
       STREAM: bronze_positions

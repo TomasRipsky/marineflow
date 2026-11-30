@@ -47,7 +47,9 @@ class DagTest(unittest.TestCase):
                       self.dag)
 
     def test_intermediate_tables_are_built_before_the_marts(self):
-        self.assertIn('DBT_CMD.format("run --select int_vessel_last_ping_daily int_position_steps")', self.dag)
+        selected = re.search(r'DBT_CMD\.format\("run --select (int_[^"]+)"\)', self.dag).group(1).split()
+        models = sorted(f.stem for f in (DBT_DIR / "models" / "intermediate").glob("*.sql"))
+        self.assertEqual(sorted(selected), models)
 
     def test_erratic_course_waits_for_the_activity_summary(self):
         self.assertIn("dbt_batch >> dbt_erratic", self.dag)
