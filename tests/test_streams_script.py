@@ -1,4 +1,4 @@
-"""The new stream layout: docker-compose services, scripts/streams.sh and the Prometheus targets must agree."""
+"""The streams: docker-compose services, scripts/streams.sh and the Prometheus targets must agree."""
 import os
 import re
 import subprocess
@@ -7,12 +7,9 @@ import unittest
 import yaml
 
 from helpers import ROOT
-from test_jobs_script import flags
 
 SCRIPT = ROOT / "scripts" / "streams.sh"
 TEXT = SCRIPT.read_text()
-JOBS = (ROOT / "scripts" / "jobs.sh").read_text()
-README = (ROOT / "README.md").read_text()
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
 PROMETHEUS = yaml.safe_load((ROOT / "monitoring" / "prometheus" / "prometheus.yml").read_text())
 
@@ -33,6 +30,13 @@ def service(stream):
     return COMPOSE["services"]["stream-" + stream.replace("_", "-")]
 
 
+def flags(command):
+    """The spark-submit options of a command line, as a set of 'flag value' strings."""
+    found = set(re.findall(r"--conf [\w.]+=[\w.:/\-]+", command))
+    found |= set(re.findall(r"--(?:master|driver-memory|packages|jars|driver-class-path) [\w.:/\-\[\]$]+", command))
+    return found
+
+
 def command(stream):
     return " ".join(service(stream)["command"]).replace("$$", "$")  # Compose escapes $ as $$
 
@@ -46,21 +50,23 @@ class StreamsScriptTest(unittest.TestCase):
     def test_the_five_streams_of_contract_c1(self):
         self.assertEqual(sorted(STREAMS), sorted(SIZING))
 
-    def test_start_refuses_while_the_old_job_runs_and_jobs_sh_mirrors_it(self):
-        start = TEXT.split("start_stream() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertLess(start.index("old_job_alive"), start.index("compose up -d"))
-        self.assertIn("SparkSubmit.*spark_streaming/$1.py", TEXT)
-        start_job = JOBS.split("start_job() {", 1)[1].split("\n}\n", 1)[0]
-        self.assertLess(start_job.index("stream_container_of"), start_job.index("docker exec -d"))
-
-    def test_old_and_new_containers_of_each_role_match_the_compose_file(self):
-        names = {s["container_name"] for s in COMPOSE["services"].values() if "container_name" in s}
+    def test_containers_match_the_compose_file(self):
         for stream in STREAMS:
             with self.subTest(stream=stream):
                 self.assertEqual(service(stream)["container_name"], "marineflow-stream-" + stream.replace("_", "-"))
-        for old in ["marineflow-spark-bronze", "marineflow-spark-bronze-metadata", "marineflow-spark-silver-positions",
-                    "marineflow-spark-silver-metadata", "marineflow-spark-hot-alerts"]:
-            self.assertIn(old, names)
+
+    def test_the_streams_are_the_default_compose_layout(self):
+        self.assertIn('compose() { docker compose "$@"; }', TEXT)
+        self.assertNotIn("--profile", TEXT)
+        for name, s in COMPOSE["services"].items():
+            with self.subTest(service=name):
+                self.assertNotIn("profiles", s)
+
+    def test_the_spark_image_is_built_once(self):
+        built = [name for name, s in COMPOSE["services"].items()
+                 if s.get("image") == "marineflow-spark:3.5.0" and "build" in s]
+        self.assertEqual(built, ["stream-bronze-positions"])
+        self.assertEqual(COMPOSE["services"]["stream-bronze-positions"]["build"]["context"], "./processing")
 
     def test_stop_uses_the_marker_of_contract_c1(self):
         self.assertIn('touch "$MARKER_DIR/$stream.stop"', TEXT)
@@ -77,11 +83,10 @@ class StreamsScriptTest(unittest.TestCase):
 
 
 class StreamServicesTest(unittest.TestCase):
-    def test_every_stream_runs_run_py_under_the_streams_profile_supervised_by_docker(self):
+    def test_every_stream_runs_run_py_supervised_by_docker(self):
         for stream in STREAMS:
             with self.subTest(stream=stream):
                 s = service(stream)
-                self.assertEqual(s["profiles"], ["streams"])
                 self.assertEqual(s["restart"], "unless-stopped")
                 self.assertEqual(s["image"], "marineflow-spark:3.5.0")
                 self.assertTrue(command(stream).startswith("exec /opt/spark/bin/spark-submit "))
@@ -92,14 +97,25 @@ class StreamServicesTest(unittest.TestCase):
                 self.assertEqual(env["PYTHONPATH"], "/opt/spark/processing")
                 self.assertTrue(any(v.endswith(":" + env["STOP_MARKER_DIR"]) for v in s["volumes"]))
 
-    def test_gcs_streams_use_the_flags_of_the_readme_template(self):
-        template = re.search(r"docker exec -it marineflow-spark-bronze (/opt/spark/bin/spark-submit [^\n]+)", README).group(1)
-        expected = {f for f in flags(template) if not f.startswith(("--master", "--driver-memory", "--packages"))}
-        for stream in STREAMS:
+    def test_gcs_streams_use_the_gcs_submit_anchor(self):
+        anchor = COMPOSE["x-gcs-submit"].replace("$$", "$")
+        self.assertEqual(flags(anchor), {
+            "--master $SPARK_MASTER", "--driver-memory $DRIVER_MEMORY",
+            "--conf spark.ui.prometheus.enabled=true",
+            "--conf spark.sql.streaming.metricsEnabled=true",
+            "--conf spark.hadoop.fs.gs.impl=com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem",
+            "--conf spark.hadoop.fs.AbstractFileSystem.gs.impl=com.google.cloud.hadoop.fs.gcs.GoogleHadoopFS",
+            "--conf spark.hadoop.google.cloud.auth.type=APPLICATION_DEFAULT",
+            "--conf spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version=2",
+            "--conf spark.hadoop.mapreduce.fileoutputcommitter.cleanup.skipped=true",
+            "--jars /opt/spark/processing/jars/gcs-connector-hadoop3-latest.jar",
+            "--driver-class-path /opt/spark/processing/jars/gcs-connector-hadoop3-latest.jar"})
+        self.assertTrue((ROOT / "processing/jars/gcs-connector-hadoop3-latest.jar").exists())
+        for stream in STREAMS + [MAINTENANCE]:
             if stream == "hot_alerts":
                 continue
             with self.subTest(stream=stream):
-                self.assertEqual(flags(command(stream)), expected)
+                self.assertEqual(command(stream), anchor)
 
     def test_no_service_downloads_packages_the_image_bakes_them(self):
         dockerfile = (ROOT / "processing" / "Dockerfile").read_text()
@@ -124,19 +140,17 @@ class StreamServicesTest(unittest.TestCase):
                         "BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER", "METADATA_MAX_OFFSETS_PER_TRIGGER"]:
                 self.assertIn(var, env, stream)
 
-    def test_the_old_services_stay_outside_the_profile(self):
-        for name in ["spark-bronze", "spark-bronze-metadata", "spark-silver-positions", "spark-silver-metadata",
-                     "spark-hot-alerts"]:
-            with self.subTest(service=name):
-                self.assertNotIn("profiles", COMPOSE["services"][name])
-                self.assertEqual(COMPOSE["services"][name]["entrypoint"], ["/bin/sleep", "infinity"])
+    def test_every_spark_service_is_a_stream(self):
+        spark = {name for name, s in COMPOSE["services"].items() if s.get("image") == "marineflow-spark:3.5.0"}
+        self.assertEqual(spark, {service(name)["container_name"].replace("marineflow-", "")
+                                 for name in STREAMS + [MAINTENANCE]})
 
 
 class LakeMaintenanceTest(unittest.TestCase):
     def test_it_runs_run_py_maintain_like_a_gcs_stream(self):
         s = service(MAINTENANCE)
         self.assertEqual(MAINTENANCE, "lake_maintenance")
-        self.assertEqual((s["profiles"], s["restart"], s["image"]), (["streams"], "unless-stopped", "marineflow-spark:3.5.0"))
+        self.assertEqual((s["restart"], s["image"]), ("unless-stopped", "marineflow-spark:3.5.0"))
         self.assertEqual(s["container_name"], "marineflow-lake-maintenance")
         self.assertEqual(s["environment"]["STREAM"], "maintain")
         self.assertEqual(s["command"], service("bronze_positions")["command"])
@@ -147,7 +161,6 @@ class LakeMaintenanceTest(unittest.TestCase):
         self.assertIn('if [ "$1" = "$MAINTENANCE" ]; then echo lake-maintenance', TEXT)
         self.assertIn('echo "${ALL_SERVICES[@]}"', TEXT.split("streams_or_all()", 1)[1].split("\n", 1)[0])
         self.assertIn('for stream in "${ALL_SERVICES[@]}"', TEXT.split("cmd_status()", 1)[1])
-        self.assertIn('[ "$1" != "$MAINTENANCE" ]', TEXT.split("old_job_alive()", 1)[1].split("\n", 1)[0])
 
     def test_it_needs_no_prometheus_target(self):
         jobs = {c["job_name"] for c in PROMETHEUS["scrape_configs"]}
@@ -166,13 +179,8 @@ class StreamTargetsTest(unittest.TestCase):
                 role, entity = LABELS[stream]
                 self.assertEqual(target["labels"], {"job_role": role, "entity": entity})
 
-    def test_the_four_old_targets_stay_with_the_same_labels(self):
-        for name, (role, entity) in {"spark-bronze-positions": ("bronze", "positions"),
-                                     "spark-bronze-metadata": ("bronze", "metadata"),
-                                     "spark-silver-positions": ("silver", "positions"),
-                                     "spark-silver-metadata": ("silver", "metadata")}.items():
-            with self.subTest(job=name):
-                self.assertEqual(self.TARGETS[name]["labels"], {"job_role": role, "entity": entity})
+    def test_only_the_streams_and_kafka_are_scraped(self):
+        self.assertEqual(set(self.TARGETS), {"stream-" + s.replace("_", "-") for s in STREAMS} | {"kafka-exporter"})
 
 
 if __name__ == "__main__":

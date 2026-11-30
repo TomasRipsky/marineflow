@@ -41,15 +41,15 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "label_values(up{job=~\"spark-.*|stream-.*\"}, job)",
+        "definition": "label_values(up{job=~\"stream-.*\"}, job)",
         "query": {
-          "query": "label_values(up{job=~\"spark-.*|stream-.*\"}, job)",
+          "query": "label_values(up{job=~\"stream-.*\"}, job)",
           "refId": "job"
         },
         "refresh": 2,
         "includeAll": true,
         "multi": true,
-        "allValue": "spark-.*|stream-.*",
+        "allValue": "stream-.*",
         "sort": 1,
         "current": {
           "selected": true,

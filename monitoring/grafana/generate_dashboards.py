@@ -15,9 +15,8 @@ What the data sources really expose (measured against a running stack, not assum
     <metric> is inputRate_total_Value, processingRate_total_Value or latency_Value, plus
     metrics_local_<appId>_driver_jvm_heap_{used,max}_Value. Series carry the labels job, job_role
     (bronze | silver | hot) and entity (positions | metadata | alerts). The rate and latency series only
-    exist for jobs started with --conf spark.sql.streaming.metricsEnabled=true. Two job families are
-    scraped side by side until the old layout is removed: spark-* (old jobs) and stream-* (new streams);
-    whichever layout is stopped shows down.
+    exist for jobs started with --conf spark.sql.streaming.metricsEnabled=true. The scrape jobs are the
+    five streams, named stream-*.
   * kafka-exporter (Prometheus): kafka_brokers, kafka_topic_partitions and
     kafka_topic_partition_{current,oldest}_offset, all labelled by topic. It exposes NO
     kafka_consumergroup_* metrics: Spark's Kafka source does not commit offsets to Kafka, so a
@@ -46,10 +45,9 @@ TOPIC_COLORS = {
     "dead-letter-queue": "yellow",
 }
 TRIGGER_MS = 30000          # every streaming job runs on a 30-second trigger
-SPARK_JOBS = "spark-.*|stream-.*"
+SPARK_JOBS = "stream-.*"
 STREAMS = 5
-# One series per role and entity, so an old job and its new stream are never counted twice.
-STREAMS_UP = 'count(count by (job_role, entity) (up{job=~"%s"} == 1))' % SPARK_JOBS
+STREAMS_UP = 'count(up{job=~"%s"} == 1)' % SPARK_JOBS
 
 
 # ---------------------------------------------------------------------------------------------
@@ -232,8 +230,7 @@ def overview():
                spark_line=False, description="Brokers reported by kafka-exporter."))
     d.add(stat("Spark jobs up", STREAMS_UP, 4, 3, suffix=" / %d" % STREAMS,
                th=thresholds("red", (1, "orange"), (STREAMS, "green")), spark_line=False,
-               description="Streams with a live driver, old jobs and new streams alike. The old Hot Alerts job "
-                           "has no scrape target, so the old layout tops out at 4."))
+               description="Streams with a live driver, out of the five."))
     d.add(stat("Positions / s", topic_rate("vessel-positions").replace("sum by (topic) ", "sum "), 8, 3,
                th=thresholds("blue"), decimals=1,
                description="Position messages per second entering Kafka."))

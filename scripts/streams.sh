@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the new stream layout: one container per stream (compose profile "streams"), supervised by Docker.
+# Run the Spark streams: one container per stream, supervised by Docker.
 #
 #   scripts/streams.sh start  [stream...]   start the streams (all five and lake_maintenance by default)
 #   scripts/streams.sh stop   [stream...]   graceful stop: stop marker, wait for the batch to commit, stop the container
@@ -8,9 +8,6 @@
 #
 # Streams: bronze_positions silver_positions bronze_metadata silver_metadata hot_alerts, plus lake_maintenance
 # (service lake-maintenance: hourly OPTIMIZE, daily VACUUM of the Delta tables; same stop marker protocol)
-#
-# A stream never starts while the old job of the same role (scripts/jobs.sh) is running, and jobs.sh refuses the
-# reverse: two processes on one checkpoint corrupt it.
 #
 # Environment (all optional):
 #   STOP_TIMEOUT=120    seconds to wait for a stream to exit after its stop marker, before a forced stop
@@ -23,7 +20,7 @@ ALL_STREAMS=(bronze_positions silver_positions bronze_metadata silver_metadata h
 MAINTENANCE=lake_maintenance
 ALL_SERVICES=("${ALL_STREAMS[@]}" "$MAINTENANCE")
 
-compose() { docker compose --profile streams "$@"; }
+compose() { docker compose "$@"; }
 
 check_stream() {
   case " ${ALL_SERVICES[*]} " in
@@ -35,13 +32,7 @@ check_stream() {
 service_of()   { if [ "$1" = "$MAINTENANCE" ]; then echo lake-maintenance; else echo "stream-${1//_/-}"; fi; }
 container_of() { echo "marineflow-$(service_of "$1")"; }
 
-# The old job with the same role: its container and its script (bronze_positions ran in marineflow-spark-bronze).
-old_container_of() { case "$1" in bronze_positions) echo marineflow-spark-bronze ;; *) echo "marineflow-spark-${1//_/-}" ;; esac; }
-
 running()     { docker ps --format '{{.Names}}' | grep -qx "$1"; }
-# The JVM's own command line, as in jobs.sh status; the [o] keeps pgrep from matching itself.
-old_job_alive() { [ "$1" != "$MAINTENANCE" ] && running "$(old_container_of "$1")" &&
-  docker exec "$(old_container_of "$1")" pgrep -f "[o]rg.apache.spark.deploy.SparkSubmit.*spark_streaming/$1.py" >/dev/null 2>&1; }
 
 started_at() { docker inspect "$(container_of "$1")" --format '{{.State.Running}} {{.State.StartedAt}}' 2>/dev/null || echo "false -"; }
 
@@ -49,10 +40,6 @@ streams_or_all() { if [ "$#" -eq 0 ]; then echo "${ALL_SERVICES[@]}"; else echo 
 
 start_stream() {
   local stream="$1"
-  if old_job_alive "$stream"; then
-    echo "  $stream: the old job is running in $(old_container_of "$stream"); stop it first (scripts/jobs.sh stop)" >&2
-    return 1
-  fi
   compose up -d "$(service_of "$stream")"
   echo "  $stream: started (log: scripts/streams.sh logs $stream)"
 }
@@ -109,5 +96,5 @@ case "${1:-}" in
   stop)   shift; for_each stop_stream "$@" ;;
   status) cmd_status ;;
   logs)   shift; cmd_logs "$@" ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

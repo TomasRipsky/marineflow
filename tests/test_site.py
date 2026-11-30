@@ -26,12 +26,12 @@ class FactsTest(unittest.TestCase):
 
     def test_counts_match_the_repository(self):
         compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
-        init = (ROOT / "docker-compose.yml").read_text().split("kafka-init-topics:", 1)[1].split("spark-bronze:", 1)[0]
+        init = " ".join(compose["kafka-init-topics"]["command"])
         dag = (ROOT / "orchestration/dags/marineflow_pipeline.py").read_text()
         expected = {
             "services": len(compose),
             "topics": len(set(re.findall(r"--topic ([\w-]+)", init))),
-            "gold_models": len(list((DBT_DIR / "models/gold").glob("*.sql"))),
+            "gold_models": len(list((DBT_DIR / "models/marts").glob("*.sql"))),
             "dag_tasks": len(re.findall(r'task_id="(\w+)"', dag)),
             "smoke_tests": len(list((ROOT / "tests/smoke").glob("*_smoke.py"))),
             "unit_tests": unittest.defaultTestLoader.discover(str(ROOT / "tests")).countTestCases(),

@@ -1,10 +1,9 @@
-# Test dependencies (CI and local). The old jobs in processing/spark_streaming are never imported
-# by the tests; the new package (processing/marineflow) is, and its transforms run on a local
-# SparkSession (pytest marker `spark`, needs Java 17).
+# Test dependencies (CI and local). The tests import the package (processing/marineflow), and its
+# transforms run on a local SparkSession (pytest marker `spark`, needs Java 17).
 pytest==8.3.4
 pyyaml==6.0.2
 
-# Same pyspark/delta-spark/pandas/pyarrow/numpy/structlog as processing/spark_streaming/requirements.txt, so
+# Same pyspark/delta-spark/pandas/pyarrow/numpy/structlog as processing/requirements.txt, so
 # the transforms, the Delta writes and the hot path are tested against the versions that run in the Spark image.
 pyspark==3.5.0
 delta-spark==3.2.0

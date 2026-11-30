@@ -8,10 +8,8 @@
 #   - Launch Bronze or Silver Spark jobs — these run as continuous Structured
 #     Streaming processes (Docker locally, Dataproc in production). They are
 #     not batch jobs with a start/end and should not be managed by Airflow.
-#   - Compact the small Silver Parquet files. That is a Spark job
-#     (processing/spark_streaming/compact_silver.py) run by hand; the Airflow
-#     image has no Spark, and the compaction that used to live here deleted the
-#     partition it was compacting.
+#   - Compact the lake. The lake-maintenance service runs Delta OPTIMIZE
+#     hourly and VACUUM daily (processing/marineflow/run.py maintain).
 #
 # What this DAG DOES:
 #   - Verify new Silver data has arrived since the last run
@@ -155,16 +153,14 @@ locally they run in dedicated Docker containers.
 8. **dbt_risk_score** — the three detectors plus the activity summary
 9. **dbt_test** — data tests (failures stored in `marineflow_dq`)
 
-### Silver compaction
-Not part of this DAG. `processing/spark_streaming/compact_silver.py` merges the
-small Parquet files of a closed day; run it by hand in the Spark image (see the
-README). The Airflow image has no Spark, and the compaction that used to be here
-deleted the partition it was compacting.
+### Lake compaction
+Not part of this DAG. The `lake-maintenance` service runs Delta `OPTIMIZE` hourly
+and `VACUUM` daily on the lake tables (`processing/marineflow/run.py maintain`).
 
 ### Production upgrade path
 Replace `BashOperator` dbt tasks with `KubernetesPodOperator` or
 `DbtCloudRunJobOperator` for containerized, isolated dbt execution.
-Run the Silver compaction as a scheduled Dataproc job, or use Delta Lake
+Run the lake maintenance as a scheduled Dataproc job, or use Delta Lake
 automatic compaction.
     """,
 ) as dag:

@@ -6,6 +6,13 @@ import yaml
 from marineflow.reference import ais, detection, flags, geography, vessel_types
 
 ROOT = Path(__file__).resolve().parents[2]
+# The 65 MIDs of the pipeline's first flag table, each checked against the source.
+FIRST_TABLE = (
+    "204:PT 211:DE 215:MT 218:DE 219:DK 220:DK 224:ES 225:ES 226:FR 227:FR 228:FR 229:MT 232:GB 233:GB 234:GB "
+    "235:GB 244:NL 245:NL 246:NL 247:IT 248:MT 249:MT 255:PT 256:MT 257:NO 258:NO 259:NO 263:PT 265:SE 266:SE "
+    "269:CH 271:TR 273:RU 275:LV 276:EE 277:LT 278:SI 303:US 338:US 366:US 367:US 368:US 369:US 412:CN 413:CN "
+    "414:CN 416:TW 431:JP 432:JP 440:KR 441:KR 477:HK 503:AU 512:NZ 518:CK 632:GN 636:LR 637:LR 657:NG 667:SL "
+    "674:TZ 677:TZ 701:AR 710:BR 720:BO")
 
 
 class TestFlags:
@@ -26,10 +33,9 @@ class TestFlags:
     def test_shared_mid_names_no_flag(self):
         assert "306" not in flags.MID_TO_FLAG
 
-    def test_every_old_code_is_kept(self):
-        import helpers  # noqa: F401  (puts processing/spark_streaming on sys.path)
-        from reference_data import MID_MAP
-        assert {mid: flags.MID_TO_FLAG.get(mid) for mid in MID_MAP} == MID_MAP
+    def test_codes_of_the_first_table_are_kept(self):
+        first = dict(pair.split(":") for pair in FIRST_TABLE.split())
+        assert {mid: flags.MID_TO_FLAG.get(mid) for mid in first} == first
 
     @pytest.mark.parametrize("mmsi,valid", [
         ("224123456", True), ("775000001", True), ("200123456", False), ("776123456", False),
@@ -58,18 +64,36 @@ def test_sentinels():
     assert (ais.SOG_NOT_AVAILABLE, ais.COG_NOT_AVAILABLE, ais.HEADING_NOT_AVAILABLE) == (102.3, 360.0, 511)
 
 
-def test_vessel_types_match_the_old_job():
-    from helpers import SPARK_DIR, const
-    assert vessel_types.VESSEL_TYPES == const(SPARK_DIR / "silver_metadata.py", "VESSEL_TYPE_MAP")
-    assert vessel_types.DESTINATION_JUNK == const(SPARK_DIR / "silver_metadata.py", "DESTINATION_JUNK")
+@pytest.mark.parametrize("code,category", [
+    (0, "unknown"), (20, "wing_in_ground"), (30, "fishing"), (36, "sailing_or_pleasure"), (40, "high_speed_craft"),
+    (52, "tug"), (60, "passenger"), (70, "cargo"), (80, "tanker"), (99, "other"),
+])
+def test_vessel_types(code, category):
+    assert vessel_types.VESSEL_TYPES[code] == category
 
 
-def test_geography_and_nav_status_match_the_old_job():
-    from helpers import SPARK_DIR, const
-    old = SPARK_DIR / "silver_positions.py"
-    assert geography.OCEAN_REGIONS == const(old, "OCEAN_REGIONS")
-    assert geography.MAJOR_PORTS == const(old, "MAJOR_PORTS")
-    assert ais.NAV_STATUS == const(old, "NAV_STATUS_MAP")
+def test_destination_junk():
+    assert {"", "N/A", "TBD", "UNKNOWN", "0"} <= vessel_types.DESTINATION_JUNK
+    assert "BARCELONA" not in vessel_types.DESTINATION_JUNK
+
+
+def test_major_ports():
+    assert len(geography.MAJOR_PORTS) == 15
+    assert ("Barcelona", "ES") in {(name, country) for _, _, _, name, country in geography.MAJOR_PORTS}
+
+
+def test_nav_status():
+    assert (ais.NAV_STATUS[0], ais.NAV_STATUS[1], ais.NAV_STATUS[5], ais.NAV_STATUS[15]) == \
+        ("under_way_engine", "at_anchor", "moored", "undefined")
+    assert not {9, 10, 13} & set(ais.NAV_STATUS)
+
+
+@pytest.mark.parametrize("lat,lon,region", [
+    (40.7, -74.0, "atlantic_ocean"), (31.2, 121.5, "pacific_west"), (33.7, -118.2, "pacific_east"),
+    (18.9, 72.8, "indian_ocean"), (70.0, 0.0, "arctic_ocean"), (-70.0, 0.0, "southern_ocean"),
+])
+def test_ocean_regions(lat, lon, region):
+    assert geography.ocean_region(lat, lon) == region
 
 
 def test_ocean_region_first_match_wins():

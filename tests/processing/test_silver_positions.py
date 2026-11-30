@@ -1,17 +1,13 @@
-"""Silver positions on real Spark: one test per deliberate change, equality with the old job elsewhere."""
+"""Silver positions on real Spark: renames, enrichment, sentinels, deltas and dq_flags."""
 from datetime import datetime, timedelta
 
 import pytest
 
-from helpers import load_old_silver_positions
 from marineflow.transforms.silver import positions
 
 pytestmark = pytest.mark.spark
 
 T0 = datetime(2026, 9, 27, 10, 0, 0)
-# Columns the C2 changes touch, or that are generated per run.
-CHANGED = {"flag_country", "heading_change_degrees", "speed_change_knots", "seconds_since_prev_ping", "dq_flags",
-           "processing_timestamp", "_silver_batch_id", "partition_date"}
 
 # (MMSI, lat, lon, Sog, Cog, TrueHeading, NavigationalStatus, seconds after T0)
 PINGS = [
@@ -78,7 +74,7 @@ def test_dq_flags(silver, mmsi, flags):
 def test_flag_country_from_the_full_table(silver):
     assert row(silver, "224000001", 0).flag_country == "ES"
     assert row(silver, "306000004", 0).flag_country is None
-    assert row(silver, "22400005", 0).flag_country is None   # the old job gave ES to any "224..." prefix
+    assert row(silver, "22400005", 0).flag_country is None   # an invalid MMSI has no flag, whatever its prefix
 
 
 def test_schema_and_types(bronze):
@@ -86,23 +82,47 @@ def test_schema_and_types(bronze):
     types = dict(out.dtypes)
     assert types["dq_flags"] == "array<string>"
     assert types["seconds_since_prev_ping"] == "bigint"
-    assert "speed_change_rate" not in types
     assert out.columns[-2:] == ["_silver_batch_id", "partition_date"]
 
 
-def test_untouched_columns_equal_the_old_job(bronze):
-    old = load_old_silver_positions()["transform_to_silver"](bronze)
-    new = positions.to_silver(bronze, "s1")
-    shared = [c for c in old.columns if c in new.columns and c not in CHANGED]
-    assert set(old.columns) - set(new.columns) == {"speed_change_rate"}
-    key = ["mmsi", "event_timestamp"]
-    old_rows = old.select(*shared, old.speed_change_rate.alias("speed_change_knots")).orderBy(key).collect()
-    new_rows = new.select(*shared, "speed_change_knots").orderBy(key).collect()
-    assert old_rows == new_rows
+# (MMSI, seconds after T0): ocean_region, port_name, port_country, is_in_port_zone, distance_to_port_km,
+# navigational_status
+ENRICHMENT = {
+    ("224000001", 0): ("mediterranean", "Barcelona", "ES", True, 0.0, "under_way_engine"),
+    ("224000001", 60): ("mediterranean", "Barcelona", "ES", True, 1.5698, "under_way_engine"),
+    ("366000002", 0): ("atlantic_ocean", "New York", "US", True, 0.0, "moored"),
+    ("366000002", 120): ("atlantic_ocean", "New York", "US", True, 1.11, "unknown_9"),
+    ("412000003", 0): ("pacific_west", "Shanghai", "CN", True, 0.0, "at_anchor"),
+    ("306000004", 0): ("atlantic_ocean", None, None, False, None, "undefined"),
+    ("22400005", 0): ("atlantic_ocean", None, None, False, None, "under_way_engine"),
+    ("100000006", 0): ("atlantic_ocean", None, None, False, None, "under_way_engine"),
+}
 
 
-def test_flag_country_equals_the_old_job_for_valid_mmsis(bronze):
-    old = load_old_silver_positions()["transform_to_silver"](bronze)
-    valid = ["224000001", "366000002", "412000003"]
-    pick = lambda df: sorted(tuple(r) for r in df.where(df.mmsi.isin(valid)).select("mmsi", "flag_country").collect())
-    assert pick(old) == pick(positions.to_silver(bronze, "s1"))
+def test_duplicates_are_dropped_and_every_vessel_kept(silver):
+    assert sorted(silver) == sorted((m, T0 + timedelta(seconds=s)) for m, s in ENRICHMENT)
+
+
+@pytest.mark.parametrize("key,expected", ENRICHMENT.items(), ids=lambda v: str(v))
+def test_geography_and_nav_status(silver, key, expected):
+    r = row(silver, *key)
+    got = (r.ocean_region, r.port_name, r.port_country, r.is_in_port_zone, r.distance_to_port_km,
+           r.navigational_status)
+    assert got[:4] + got[5:] == expected[:4] + expected[5:]
+    assert got[4] == (None if expected[4] is None else pytest.approx(expected[4], abs=1e-3))
+
+
+def test_raw_values_and_lineage_are_carried(silver):
+    r = row(silver, "224000001", 60)
+    assert (r.vessel_name, r.latitude, r.longitude, r.speed_over_ground, r.course_over_ground, r.heading) == \
+        ("SHIP", 41.31, 2.11, 14.0, 92.0, 1)
+    assert (r._source_system, r._source_file, r._bronze_batch_id, r._pipeline_version) == \
+        ("aisstream_live", "/bronze", "b1", "test")
+
+
+def test_speed_change_is_null_after_an_unknown_sog(silver):
+    assert row(silver, "366000002", 120).speed_change_knots is None
+
+
+def test_flag_country_of_valid_mmsis(silver):
+    assert [row(silver, m, 0).flag_country for m in ("224000001", "366000002", "412000003")] == ["ES", "US", "CN"]
