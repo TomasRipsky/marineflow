@@ -89,20 +89,8 @@ resource "google_storage_bucket_object" "silver_prefix" {
   bucket  = google_storage_bucket.data_lake.name
 }
 
-resource "google_storage_bucket_object" "gold_prefix" {
-  name    = "gold/.keep"
-  content = "marineflow-placeholder"
-  bucket  = google_storage_bucket.data_lake.name
-}
-
 resource "google_storage_bucket_object" "checkpoints_prefix" {
   name    = "checkpoints/.keep"
-  content = "marineflow-placeholder"
-  bucket  = google_storage_bucket.data_lake.name
-}
-
-resource "google_storage_bucket_object" "schemas_prefix" {
-  name    = "schemas/.keep"
   content = "marineflow-placeholder"
   bucket  = google_storage_bucket.data_lake.name
 }

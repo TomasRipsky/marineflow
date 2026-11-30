@@ -32,20 +32,20 @@ the open items are closed.
 - [x] Silver rebuilt from Bronze by the backfill into Delta; Bronze Parquet converted in place by `run.py init`.
 - [x] dbt unit tests run against `--target dev` / `test` only (per-target datasets), so they no longer leave
   `*__dbt_tmp*` tables in the production datasets.
-- [ ] **GCS old checkpoints** (owner may delete; nothing reads them since the streams use `*_v2`):
+- [x] **GCS old checkpoints** (owner may delete; nothing reads them since the streams use `*_v2`): (deleted 2026-11-30: `silver_positions_kafka`, `silver_metadata_kafka`)
   `gs://<bucket>/checkpoints/silver_positions_kafka/` and `gs://<bucket>/checkpoints/silver_metadata_kafka/`.
   Also any older leftovers if present: `checkpoints/bronze_positions`, `checkpoints/silver_positions`,
   `checkpoints/silver_metadata`, `pubsub-landing/`. Look with `gcloud storage ls` first; deletion is the owner's.
-- [ ] **GCS `gold/.keep` and `schemas/.keep`**: placeholder objects created by `infra/terraform/modules/gcs/main.tf`
+- [x] **GCS `gold/.keep` and `schemas/.keep`**: placeholder objects created by `infra/terraform/modules/gcs/main.tf` (removed from Terraform and destroyed 2026-11-30)
   (`gold_prefix`, `schemas_prefix`). Nothing in the code reads or writes `gold/` or `schemas/` (gold lives in
   BigQuery; schemas come from the Delta log). Removing them means deleting those two resources from Terraform and
   an `apply` (owner's call); harmless if left.
-- [ ] **Docker images no service uses** (old builds of `marineflow-spark`): `docker image prune` on the owner's machine.
+- [x] **Docker images no service uses** (old builds of `marineflow-spark`): `docker image prune` on the owner's machine. (the five old containers and the `hot-alerts-checkpoint` v1 and `spark-ivy-cache` volumes removed 2026-11-30; both images in use are kept)
 
 ## Owner's local files (never edited by tooling)
 - [ ] **`.env` stale variables** nothing reads any more: `BRONZE_MAX_FILES_PER_TRIGGER`, `BQ_DATASET_BRONZE`,
   `BQ_DATASET_SILVER`, `SPARK_EXECUTOR_MEMORY`, `SPARK_TRIGGER_INTERVAL`, `MESSAGE_SOURCE`. The owner removes them.
-- [ ] **`COMANDOS VARIOS.txt`** still holds commands for the removed setup: `docker exec -it marineflow-spark-* ...
+- [x] **`COMANDOS VARIOS.txt`** still holds commands for the removed setup: `docker exec -it marineflow-spark-* ... (rewritten for the new setup 2026-11-30)
   spark-submit` of the old job scripts under `processing/spark_streaming/`, the `--packages` Kafka flag, the
   `compact_silver.py` `docker run`, and the old full reset. Replacements: `scripts/streams.sh`, the one-off commands
   in `processing/marineflow/README.md` ("Running it"), and `FRESH_START.md`.
@@ -53,7 +53,7 @@ the open items are closed.
 ## dbt
 - [x] `models/gold/` moved to `models/marts/`; no old config keys in `dbt_project.yml`.
 - [x] Old names (`speed_change_rate`, `GPS_SPOOFING`, `nearest_port`, `eez_*`) gone from SQL, tests and code.
-- [ ] **dbt version**: the local venv runs dbt-core 1.12.5 while CI and the Airflow image pin dbt-bigquery 1.8.2.
+- [x] **dbt version**: the local venv runs dbt-core 1.12.5 while CI and the Airflow image pin dbt-bigquery 1.8.2. (done 2026-11-30: dbt-core 1.8.7 + dbt-bigquery 1.8.2 in `requirements-dbt.txt`, CI and the Airflow image)
   Align them to one version.
 
 ## Documentation
@@ -61,11 +61,11 @@ the open items are closed.
   for the new layout.
 - [x] `docs/plans/at-least-once-duplicates.md` closed (Delta exactly-once writes + staging dedupe).
 - [x] Design doc: outcome added; the fallback and switch-over sections marked historical.
-- [ ] `README.md`, `docs/img/*.svg`, `site/` and the counts in `tests/test_readme.py` / `tests/test_site.py`:
+- [x] `README.md`, `docs/img/*.svg`, `site/` and the counts in `tests/test_readme.py` / `tests/test_site.py`: (done)
   rewritten on a separate branch; tick once merged.
-- [ ] `graphify update .` after the merge, so the knowledge graph stops showing the old files.
+- [x] `graphify update .` after the merge, so the knowledge graph stops showing the old files. (done)
 
 ## Final check
-- [ ] `git grep -nE "spark_streaming|jobs\.sh|marineflow-spark-(bronze|silver|hot)|speed_change_rate|GPS_SPOOFING|spark-bigquery|BQ_DATASET_SILVER|nearest_port"`
+- [x] `git grep -nE "spark_streaming|jobs\.sh|marineflow-spark-(bronze|silver|hot)|speed_change_rate|GPS_SPOOFING|spark-bigquery|BQ_DATASET_SILVER|nearest_port"` (only Spark's own metric names `*_spark_streaming_*` remain, in the Grafana queries)
   returns only intentional history (design doc, the plans in `docs/plans/`).
-- [ ] All checks in `CONTRIBUTING.md` pass.
+- [x] All checks in `CONTRIBUTING.md` pass. (2026-11-30: 259 tests, dbt parse, terraform validate, compose config, dashboards check)

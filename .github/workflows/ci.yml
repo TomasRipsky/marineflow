@@ -55,9 +55,9 @@ jobs:
         with:
           python-version: "3.11"
 
-      # Same dbt version the Airflow image runs (orchestration/Dockerfile).
+      # Same dbt versions the Airflow image runs (orchestration/Dockerfile).
       - name: Install dbt
-        run: pip install dbt-bigquery==1.8.2
+        run: pip install -r requirements-dbt.txt
 
       - name: Install dbt packages
         working-directory: transformation/dbt
