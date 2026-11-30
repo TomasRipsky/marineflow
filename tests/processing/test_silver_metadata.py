@@ -1,17 +1,13 @@
-"""Silver metadata on real Spark: IMO, draught and dq_flags changes; equality with the old job elsewhere."""
+"""Silver metadata on real Spark: IMO, draught, dq_flags and the cleaned name, type, callsign and destination."""
 import random
 
 import pytest
 
-from helpers import load_old_silver_metadata
 from marineflow.reference.ais import is_valid_imo
 from marineflow.reference.vessel_types import VESSEL_TYPES
 from marineflow.transforms.silver import metadata
 
 pytestmark = pytest.mark.spark
-
-CHANGED = {"imo_number", "draught", "flag_country", "dq_flags", "processing_timestamp", "_silver_batch_id",
-           "partition_date"}
 
 # (MMSI, Type, ImoNumber, MaximumStaticDraught, Destination)
 VESSELS = [
@@ -72,10 +68,14 @@ def test_imo_column_check_agrees_with_the_python_one(spark):
     assert any(got.values())
 
 
-def test_untouched_columns_equal_the_old_job(bronze):
-    old = load_old_silver_metadata()["decode_and_transform"](bronze)
-    new = metadata.to_silver(bronze, "s1")
-    shared = [c for c in old.columns if c not in CHANGED]
-    assert set(old.columns) - set(new.columns) == set()
-    assert old.select(*shared).orderBy("mmsi").collect() == new.select(*shared).orderBy("mmsi").collect()
-    assert {r.vessel_type_normalized for r in new.collect()} <= set(VESSEL_TYPES.values()) | {None}
+def test_name_type_callsign_and_destination_are_cleaned(silver):
+    got = {mmsi: (r.vessel_name, r.vessel_type_normalized, r.callsign, r.destination_clean, r.source_system)
+           for mmsi, r in silver.items()}
+    assert got == {
+        "224000001": ("NAME", "cargo", "EA1", "BARCELONA", "aisstream_live"),
+        "224000002": ("NAME", "tanker", "EA1", None, "aisstream_live"),
+        "224000003": ("NAME", "fishing", "EA1", None, "aisstream_live"),
+        "224000004": ("NAME", "other", "EA1", None, "aisstream_live"),
+        "224000005": ("NAME", None, "EA1", "ROTTERDAM", "aisstream_live"),
+    }
+    assert {r.vessel_type_normalized for r in silver.values()} <= set(VESSEL_TYPES.values()) | {None}

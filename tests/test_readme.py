@@ -47,12 +47,12 @@ class NumbersTest(unittest.TestCase):
         self.assertIn(f"{len(services)} services", README)
 
     def test_kafka_topics(self):
-        compose = (ROOT / "docker-compose.yml").read_text()
-        topics = set(re.findall(r"--topic ([\w-]+)", compose.split("kafka-init-topics:", 1)[1].split("spark-bronze:", 1)[0]))
+        init = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["kafka-init-topics"]
+        topics = set(re.findall(r"--topic ([\w-]+)", " ".join(init["command"])))
         self.assertIn(f"{len(topics)} Kafka topics", README)
 
     def test_gold_models(self):
-        gold = list((DBT_DIR / "models/gold").glob("*.sql"))
+        gold = list((DBT_DIR / "models/marts").glob("*.sql"))
         self.assertIn(f"{len(gold)} gold models", README)
 
     def test_unit_test_count(self):
@@ -73,8 +73,8 @@ class NumbersTest(unittest.TestCase):
         self.assertIn(f"{len(tasks)} tasks", README)
 
     def test_the_documented_reference_sizes(self):
-        import reference_data
-        self.assertIn(f"{len(reference_data.MID_MAP)} MID codes → {len(set(reference_data.MID_MAP.values()))} flag states", README)
+        from marineflow.reference.flags import MID_TO_FLAG
+        self.assertIn(f"{len(MID_TO_FLAG)} MID codes → {len(set(MID_TO_FLAG.values()))} flag states", README)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
-"""Bronze transforms on real Spark: the old jobs' output is unchanged, and rejects carry a reason."""
+"""Bronze transforms on real Spark: accepted rows keep the raw fields plus lineage, and rejects carry a reason."""
 import json
+from datetime import date
 
 import pytest
 
-from helpers import load_old_bronze_metadata, load_old_bronze_positions
 from marineflow.transforms.bronze import metadata, positions
 from marineflow.transforms.bronze.common import REJECT_REASON
 
@@ -11,6 +11,11 @@ pytestmark = pytest.mark.spark
 
 VERSION, OUT = "test", "/tmp/bronze/vessel_positions"
 LINEAGE_GENERATED = {"ingestion_timestamp", "_ingestion_date"}
+POSITION_COLUMNS = [
+    "Cog", "CommunicationState", "Latitude", "Longitude", "MessageID", "NavigationalStatus", "PositionAccuracy",
+    "Raim", "RateOfTurn", "RepeatIndicator", "Sog", "Spare", "SpecialManoeuvreIndicator", "Timestamp", "TrueHeading",
+    "UserID", "Valid", "MMSI", "MMSI_String", "ShipName", "time_utc", "_source_system", "ingestion_timestamp",
+    "partition_date", "partition_hour", "_batch_id", "_pipeline_version", "_ingestion_date", "_source_file"]
 
 
 def position(mmsi=224000001, lat=41.3, lon=2.1, time_utc="2026-09-27T10:00:00+00:00",
@@ -39,10 +44,6 @@ def landing(spark, messages, schema):
     return raw.select(F.from_json("value", schema).alias("d")).select("d.*")
 
 
-def rows(df, drop=()):
-    return sorted(tuple(r) for r in df.drop(*drop).collect())
-
-
 POSITION_CASES = {
     "ok": position(),
     "wrong_message_type": position(message_type="StandardClassBPositionReport"),
@@ -60,13 +61,15 @@ def bronze_positions(spark):
     return df, positions.to_bronze(df, "b1", VERSION, OUT)
 
 
-def test_accepted_positions_equal_the_old_job(bronze_positions):
-    df, (accepted, _) = bronze_positions
-    old = load_old_bronze_positions(VERSION, OUT)
-    expected = old["add_partition_and_lineage"](old["validate"](old["extract_fields"](df)), "b1")
-    assert accepted.columns == expected.columns
-    assert rows(accepted, LINEAGE_GENERATED) == rows(expected, LINEAGE_GENERATED)
-    assert accepted.count() == 1
+def test_accepted_position_keeps_the_raw_fields_and_lineage(bronze_positions):
+    _, (accepted, _) = bronze_positions
+    assert accepted.columns == POSITION_COLUMNS
+    [row] = accepted.drop(*LINEAGE_GENERATED, "time_utc").collect()
+    assert {k: v for k, v in row.asDict().items() if v is not None} == {
+        "Cog": 90.0, "Latitude": 41.3, "Longitude": 2.1, "NavigationalStatus": 0, "Sog": 12.5, "TrueHeading": 90,
+        "UserID": 224000001, "Valid": True, "MMSI": "224000001", "MMSI_String": "224000001", "ShipName": "SHIP  ",
+        "_source_system": "aisstream_live", "partition_date": date(2026, 9, 27), "partition_hour": 10,
+        "_batch_id": "b1", "_pipeline_version": VERSION, "_source_file": OUT}
 
 
 def test_every_rejected_position_carries_its_reason(bronze_positions):
@@ -80,12 +83,16 @@ def test_rejects_always_have_a_partition_date(bronze_positions):
     assert rejected.filter("partition_date is null").count() == 0
 
 
-def test_accepted_metadata_equal_the_old_job(spark):
+def test_accepted_metadata_keep_the_raw_fields_and_lineage(spark):
     df = landing(spark, [static(), static(mmsi=None), static(message_type="PositionReport")], metadata.landing_schema())
     accepted, rejected = metadata.to_bronze(df, "b1", VERSION)
-    old = load_old_bronze_metadata(VERSION)
-    expected = old["add_lineage"](old["extract_fields"](df), "b1")
-    assert accepted.columns == expected.columns
-    assert rows(accepted, {"ingestion_timestamp"}) == rows(expected, {"ingestion_timestamp"})
+    assert accepted.columns == ["MMSI", "ShipName", "Type", "ImoNumber", "Callsign", "Name", "Destination",
+                                "MaximumStaticDraught", "ingestion_timestamp", "_source_system", "_batch_id",
+                                "_pipeline_version", "partition_date"]
+    [row] = accepted.drop("ingestion_timestamp", "partition_date").collect()
+    assert row.asDict() == {"MMSI": "224000001", "ShipName": "SHIP", "Type": 70, "ImoNumber": 9074729,
+                            "Callsign": "EA1 ", "Name": "SHIP", "Destination": "BARCELONA",
+                            "MaximumStaticDraught": 7.5, "_source_system": "aisstream_live", "_batch_id": "b1",
+                            "_pipeline_version": VERSION}
     assert sorted(r[REJECT_REASON] for r in rejected.collect()) == ["missing_mmsi", "wrong_message_type"]
     assert rejected.columns == accepted.columns + [REJECT_REASON]

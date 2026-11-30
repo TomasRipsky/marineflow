@@ -4,12 +4,13 @@ import unittest
 
 import yaml
 
-from helpers import DBT_DIR, ROOT, SPARK_DIR
+from helpers import DBT_DIR, PROCESSING_DIR, ROOT
 
 MARTS = DBT_DIR / "models/marts"
 
 COMPOSE = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+CONFIG = (PROCESSING_DIR / "marineflow" / "config.py").read_text()
 
 
 class DagTest(unittest.TestCase):
@@ -33,10 +34,9 @@ class DagTest(unittest.TestCase):
 
     def test_dag_holds_no_spark_and_never_overwrites_silver(self):
         """The Airflow image has no Spark, and the compaction that used to live here read a partition
-        and overwrote it (deleting the data). Compaction is compact_silver.py, run by hand."""
+        and overwrote it (deleting the data). Compaction is the lake-maintenance service (Delta OPTIMIZE)."""
         self.assertNotIn("pyspark", self.dag)
         self.assertNotIn('mode("overwrite")', self.dag)
-        self.assertNotIn("compact_silver_partition", self.dag)
         self.assertNotIn("PythonOperator", self.dag.replace("ShortCircuitOperator", ""))
 
     def test_staging_view_is_rebuilt_before_any_gold_model(self):
@@ -132,12 +132,10 @@ class ComposeWiringTest(unittest.TestCase):
                 env[name] = value
         return env
 
-    def test_batch_size_variables_read_by_the_jobs_reach_the_containers(self):
-        """The *_MAX_OFFSETS_PER_TRIGGER variables were read by the code but never passed to Docker."""
-        read = set()
-        for job in SPARK_DIR.glob("*.py"):
-            read |= set(re.findall(r'os\.getenv\("([A-Z_]*MAX_OFFSETS_PER_TRIGGER)"', job.read_text()))
-        self.assertGreaterEqual(len(read), 4)
+    def test_batch_size_variables_read_by_the_streams_reach_the_containers(self):
+        """The *_MAX_OFFSETS_PER_TRIGGER variables were once read by the code but never passed to Docker."""
+        read = set(re.findall(r'get\("([A-Z_]*MAX_OFFSETS_PER_TRIGGER)"', CONFIG))
+        self.assertEqual(len(read), 4)
         self.assertEqual(read - set(self.container_env()), set())
 
     def test_batch_size_variables_are_documented_in_env_example(self):
@@ -151,14 +149,12 @@ class ComposeWiringTest(unittest.TestCase):
     def test_batch_size_defaults_agree_in_code_compose_and_env_example(self):
         """The cap is value / 30 messages per second: 1000 (33/s) fell behind a ~95/s feed, so the default must be one number."""
         compose_text = (ROOT / "docker-compose.yml").read_text()
-        defaults = {}
-        for job in SPARK_DIR.glob("*.py"):
-            for name, value in re.findall(r'os\.getenv\("([A-Z_]*MAX_OFFSETS_PER_TRIGGER)", "(\d+)"\)', job.read_text()):
-                defaults[name] = int(value)
-        self.assertGreaterEqual(len(defaults), 4)
+        defaults = {name: int(value) for name, value in
+                    re.findall(r'get\("([A-Z_]*MAX_OFFSETS_PER_TRIGGER)", "(\d+)"\)', CONFIG)}
+        self.assertEqual(len(defaults), 4)
         for name, in_code in defaults.items():
             with self.subTest(var=name):
-                in_compose = int(re.search(rf"{name}=\$\{{{name}:-(\d+)\}}", compose_text).group(1))
+                in_compose = int(re.search(rf"{name}: \$\{{{name}:-(\d+)\}}", compose_text).group(1))
                 in_env_example = int(re.search(rf"(?m)^{name}=(\d+)", ENV_EXAMPLE).group(1))
                 self.assertEqual((in_code, in_compose, in_env_example), (in_code,) * 3)
                 self.assertGreaterEqual(in_code // 30, 100, "below the ~95 messages/s the live feed delivers")
@@ -177,10 +173,10 @@ class ComposeWiringTest(unittest.TestCase):
 
 
 class SparkImageTest(unittest.TestCase):
-    """hot_alerts uses applyInPandasWithState, which needs pandas and pyarrow inside the image."""
+    """The hot alerts stream uses applyInPandasWithState, which needs pandas and pyarrow inside the image."""
 
     def setUp(self):
-        self.requirements = (SPARK_DIR / "requirements.txt").read_text()
+        self.requirements = (PROCESSING_DIR / "requirements.txt").read_text()
 
     def test_pandas_and_pyarrow_are_pinned(self):
         for package in ("pandas", "pyarrow", "numpy"):
@@ -188,7 +184,7 @@ class SparkImageTest(unittest.TestCase):
                 self.assertRegex(self.requirements, rf"(?m)^{package}==\d")
 
     def test_hot_alerts_really_uses_pandas_state(self):
-        self.assertIn("applyInPandasWithState", (SPARK_DIR / "hot_alerts.py").read_text())
+        self.assertIn("applyInPandasWithState", (PROCESSING_DIR / "marineflow/streams/hot_alerts.py").read_text())
 
 
 if __name__ == "__main__":

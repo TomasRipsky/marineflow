@@ -60,23 +60,23 @@ class DashboardShapeTest(unittest.TestCase):
                     self.assertTrue(any(re.fullmatch(name, j) for j in PROMETHEUS_JOBS), f"{path.name}: {name}")
 
 
-class BothLayoutsTest(unittest.TestCase):
-    """Until the old jobs are removed, Prometheus scrapes spark-* (old) and stream-* (new) side by side."""
+class StreamJobsTest(unittest.TestCase):
+    """Prometheus scrapes the five streams, and the dashboards select exactly those jobs."""
 
-    def test_both_job_families_are_scraped(self):
-        self.assertEqual(len([j for j in PROMETHEUS_JOBS if j.startswith("spark-")]), 4)
-        self.assertEqual(len([j for j in PROMETHEUS_JOBS if j.startswith("stream-")]), 5)
+    def test_the_five_streams_are_scraped(self):
+        self.assertEqual(sorted(j for j in PROMETHEUS_JOBS if j != "kafka-exporter"),
+                         ["stream-bronze-metadata", "stream-bronze-positions", "stream-hot-alerts",
+                          "stream-silver-metadata", "stream-silver-positions"])
 
-    def test_jobs_up_counts_the_five_roles_once_in_either_layout(self):
+    def test_jobs_up_counts_the_five_streams(self):
         panel = next(p for p in load(GRAFANA / "dashboards/json/marineflow-overview.json")["panels"]
                      if p["title"] == "Spark jobs up")
-        self.assertIn("count by (job_role, entity)", panel["targets"][0]["expr"])
-        self.assertIn("spark-.*|stream-.*", panel["targets"][0]["expr"])
+        self.assertEqual(panel["targets"][0]["expr"], 'count(up{job=~"stream-.*"} == 1)')
         self.assertEqual(panel["fieldConfig"]["defaults"]["unit"], "suffix: / 5")
 
-    def test_the_job_variable_lists_both_families(self):
+    def test_the_job_variable_lists_the_streams(self):
         var = load(GRAFANA / "dashboards/json/marineflow-spark.json")["templating"]["list"][0]
-        self.assertEqual(var["allValue"], "spark-.*|stream-.*")
+        self.assertEqual(var["allValue"], "stream-.*")
 
 
 class InternalTopicTest(unittest.TestCase):

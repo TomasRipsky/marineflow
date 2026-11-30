@@ -109,7 +109,6 @@ def test_clean_sog():
     assert alerts.clean_sog(float("nan")) is None
 
 
-def test_haversine_matches_the_old_job():
-    from helpers import load_hot_alerts
-    old = load_hot_alerts()["haversine_nm"]
-    assert alerts.haversine_nm(10, 10, 11.5, 10.3) == pytest.approx(old(10, 10, 11.5, 10.3))
+def test_haversine_in_nautical_miles():
+    assert alerts.haversine_nm(10, 10, 11.5, 10.3) == pytest.approx(91.7827, abs=1e-4)
+    assert alerts.haversine_nm(0, 0, 1, 0) == pytest.approx(60.04, abs=0.01)

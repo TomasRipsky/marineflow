@@ -1,7 +1,6 @@
 """Tests of the processing package, which they import directly (tests/helpers.py puts processing/ on sys.path).
 
-`spark` is one local SparkSession for the whole run, shared with the old jobs' functions that the
-equality tests load through tests/helpers.py.
+`spark` is one local SparkSession for the whole run.
 """
 import sys
 from pathlib import Path
