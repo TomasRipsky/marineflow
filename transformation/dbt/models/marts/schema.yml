@@ -162,6 +162,8 @@ models:
 
   - name: vessel_dark_events
     description: >
+      Only silences the pipeline fully observed (int_position_steps.gap_observed): a silence spanning an ingestion
+      outage is not attributed to the vessel.
       AIS gaps: one row per ping that follows a silence of at least ais_gap_minutes from the same vessel.
       Grain: (mmsi, signal_recovered_at). The previous ping comes from int_position_steps, which looks it up to
       prev_ping_lookback_days back, so gaps longer than an incremental window are still found. Limitation: aisstream.io

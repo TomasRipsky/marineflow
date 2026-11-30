@@ -28,6 +28,7 @@ with gaps as (
         event_date
     from {{ ref('int_position_steps') }}
     where seconds_since_prev >= {{ var('ais_gap_minutes') }} * 60
+      and gap_observed
     {% if is_incremental() %}
       and event_date >= {{ incremental_cutoff_date('event_date') }}
     {% endif %}

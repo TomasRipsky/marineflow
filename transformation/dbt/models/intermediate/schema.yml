@@ -1,6 +1,17 @@
 version: 2
 
 models:
+  - name: int_ingestion_hours
+    description: >
+      Positions and vessels the pipeline received per hour. An hour with fewer than coverage_min_positions_per_hour
+      positions is not covered: the pipeline was down or catching up, so a vessel's silence that spans it says
+      nothing about the vessel (int_position_steps.gap_observed). Incremental insert_overwrite of whole days.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [hour]
+          config:
+            where: "event_date >= date_sub(current_date(), interval 1 day)"
+
   - name: int_vessel_last_ping_daily
     description: >
       The last ping of each vessel per day. Small (one row per vessel-day), so int_position_steps can find a
@@ -17,7 +28,9 @@ models:
       heading and course changes, and the calculated speed. The previous ping is found across runs and days (through
       int_vessel_last_ping_daily), unlike the Silver deltas, which only see the same micro-batch. A step is
       measurable when the pings are at least min_ping_interval_seconds and min_jump_distance_m apart; a measurable
-      step faster than position_jump_knots is a position jump. Incremental insert_overwrite of whole days
+      step faster than position_jump_knots is a position jump. A previous ping older than prev_ping_lookback_days is
+      ignored. gap_observed is false when a silence of ais_gap_minutes or more spans an hour the pipeline did not
+      cover (int_ingestion_hours): our outage, not the vessel's. Incremental insert_overwrite of whole days
       (the latest day minus incremental_reprocess_days); shared by every detector and daily mart.
     columns:
       - name: position_id

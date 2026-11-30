@@ -62,9 +62,9 @@ daily as (
                 and speed_over_ground >= {{ var('sharp_turn_min_sog_knots') }}
                 and not coalesce(is_in_port_zone, false))                 as sharp_turns,
 
-        countif(seconds_since_prev > 30 * 60)                              as ais_gaps_30min,
-        countif(seconds_since_prev >= {{ var('ais_gap_minutes') }} * 60)   as ais_gaps,
-        max(div(seconds_since_prev, 60))                                   as max_ais_gap_minutes,
+        countif(seconds_since_prev > 30 * 60 and gap_observed)             as ais_gaps_30min,
+        countif(seconds_since_prev >= {{ var('ais_gap_minutes') }} * 60 and gap_observed) as ais_gaps,
+        max(if(gap_observed, div(seconds_since_prev, 60), null))           as max_ais_gap_minutes,
 
         {{ latest_non_null('port_name') }}                                 as last_known_port,
         {{ latest_non_null('destination_clean') }}                         as declared_destination,

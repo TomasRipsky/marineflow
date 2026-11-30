@@ -16,10 +16,11 @@ unit_tests:
                    7200 as seconds_since_prev, 10.0 as prev_latitude, 20.0 as prev_longitude, 10.1 as latitude,
                    20.0 as longitude, 'x' as ocean_region, cast(null as string) as port_country,
                    cast(null as string) as prev_port_name, cast(null as string) as port_name, 11000.0 as distance_m,
-                   date '2026-11-10' as event_date
+                   date '2026-11-10' as event_date, true as gap_observed
           )
           select * from base
           union all select * replace ('211000002' as mmsi, 7199 as seconds_since_prev) from base
+          union all select * replace ('211000004' as mmsi, false as gap_observed) from base
           union all select * replace ('211000003' as mmsi, 648000 as seconds_since_prev,
                                       timestamp '2026-11-02 16:00:00' as prev_event_timestamp,
                                       150000.0 as distance_m, 'Rotterdam' as prev_port_name, 'Hamburg' as port_name,
