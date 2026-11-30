@@ -22,7 +22,7 @@
 |---|---|
 | **Streaming** | 1 Python package (`processing/marineflow`), 5 streams (Bronze x2, Silver x2, hot alerts), one container each, plus `lake-maintenance`; 6 Kafka topics |
 | **Lake** | Bronze, Silver and two reject tables in Delta Lake on GCS; exactly-once appends; hourly OPTIMIZE, daily VACUUM; read by BigQuery as BigLake tables |
-| **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **65 data tests**, unit tests, enforced contracts |
+| **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **68 data tests**, unit tests, enforced contracts |
 | **Orchestration** | 1 Airflow DAG, hourly, 11 tasks |
 | **Quality** | **262 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
 | **Infrastructure** | Terraform (IAM, GCS, BigQuery and its lake connection), 15 Docker Compose services |
@@ -236,7 +236,7 @@ cd ingestion/ais_producer && python main.py
 |---|---|---|
 | **262 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
 | **1 Spark smoke test** (`tests/smoke/`) | The package in the project image: every transform, a backfill into Delta, `maintain --once` | Local, in the Spark image |
-| **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **65 data tests** after every hourly run | CI, Airflow |
+| **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **68 data tests** after every hourly run | CI, Airflow |
 
 ```bash
 pip install -r requirements-dev.txt
@@ -252,7 +252,7 @@ CI (`.github/workflows/ci.yml`) runs on every push: Python 3.8 compatibility of 
 - **Port zones are 15 bounding boxes.** `port_name` is the zone containing a position, not the nearest port; port-to-port gaps and "outside ports" only mean "outside these 15". A real port catalogue would sharpen loitering, erratic course and dark events.
 - **Class A position reports only** (`PositionReport` messages); Class B and other message types are not ingested.
 - **Coverage is what aisstream.io's terrestrial receivers hear.** A vessel far offshore goes silent for the feed, not necessarily for the world; the coverage model only removes gaps caused by our own outages.
-- **The risk score is a documented heuristic.** Weights are a dbt var (gap by severity 5-15, port change +8, speed mismatch 15, over type limit 5, sudden speed change 2, loitering 3), capped at 100. Ferries and fast craft that change speed often reach it: it is a lead to check, not a verdict.
+- **The risk score is a documented heuristic.** Weights are a dbt var (gap by severity 5-15, port change +8, speed mismatch 15, over type limit 5, sudden speed change 2, loitering 3), capped at 100. Speed anomalies count once per episode (consecutive anomalous steps of one type), and the speed limit per vessel category is a dbt var calibrated on the data (`vessel_type_speed_limits`). On 2026-10-02 the top score is 87 and none reaches the cap (before episodes and calibrated limits, 21 vessels tied at 100). It is a lead to check, not a verdict.
 - **A multi-day run is still pending.** The redesign ran on the 2026-10-02 data and short live runs; the 30-day window and erratic course over weeks have not been exercised.
 - **Spark runs in local mode**, one container per stream. Production would use Dataproc or Kubernetes.
 - **aisstream.io is in beta**, with no SLA. The producer retries with backoff.

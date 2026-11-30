@@ -34,8 +34,9 @@ class CrossLayerCategoryTest(unittest.TestCase):
 
     def setUp(self):
         self.silver = set(VESSEL_TYPES.values()) | {OTHER}
-        sql = (MARTS / "vessel_speed_anomalies.sql").read_text()
-        self.limits = set(re.findall(r"struct\('([a-z_]+)'", sql))
+        project = yaml.safe_load((MARTS.parents[1] / "dbt_project.yml").read_text())
+        self.limits = set(project["vars"]["vessel_type_speed_limits"])
+        self.limits_sql = (MARTS / "vessel_speed_anomalies.sql").read_text()
         sources = yaml.safe_load(SOURCES.read_text())
         column = next(c for s in sources["sources"] for t in s["tables"] if t["name"] == "vessel_metadata"
                       for c in t.get("columns", []) if c["name"] == "vessel_type_normalized")
@@ -46,6 +47,7 @@ class CrossLayerCategoryTest(unittest.TestCase):
     def test_every_category_has_a_speed_limit(self):
         self.assertEqual(self.silver - self.limits, set())
         self.assertIn("unknown", self.limits)
+        self.assertIn("var('vessel_type_speed_limits')", self.limits_sql)
 
     def test_accepted_values_match_silver_and_limits(self):
         self.assertEqual((self.silver | {"unknown"}) - self.accepted, set())

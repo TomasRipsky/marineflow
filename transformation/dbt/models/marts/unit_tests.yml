@@ -69,6 +69,84 @@ unit_tests:
         - {mmsi: sudden, anomaly_type: SUDDEN_SPEED_CHANGE}
         - {mmsi: glitch, anomaly_type: SOG_GLITCH}
 
+  - name: speed_anomalies_one_fast_run_is_one_episode
+    description: >
+      A 20-minute run over the limit (40 steps 30 s apart) is one episode; a normal measurable step, a step of another
+      type, or a silence over speed_episode_break_minutes starts a new one; an unmeasurable normal step does not.
+      Limits come from the vessel_type_speed_limits var: 35 kn is normal for special_craft and passenger (40 kn), not
+      for cargo (25 kn).
+    model: vessel_speed_anomalies
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_position_steps')
+        format: sql
+        rows: |
+          with base as (
+            select 'run' as mmsi, 'A' as vessel_name, 'cargo' as vessel_type_normalized, 'DE' as flag_country,
+                   'x' as ocean_region, cast(null as string) as port_country, timestamp '2026-11-10 04:00:00' as event_timestamp,
+                   date '2026-11-10' as event_date, 30 as seconds_since_prev, 540.0 as distance_m,
+                   35.0 as speed_over_ground, 35.0 as calculated_speed_knots, 0.0 as speed_change_knots,
+                   10.0 as latitude, 20.0 as longitude, true as is_measurable_step, false as is_position_jump
+          )
+          select * except (n) replace (timestamp_add(event_timestamp, interval 30 * n second) as event_timestamp)
+          from base, unnest(generate_array(0, 39)) as n
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 04:00:00' as event_timestamp) from base
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 04:00:30' as event_timestamp, 10.0 as calculated_speed_knots, 10.0 as speed_over_ground) from base
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 04:01:00' as event_timestamp) from base
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 04:01:30' as event_timestamp, 50.0 as distance_m, false as is_measurable_step, 0.0 as calculated_speed_knots) from base
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 04:02:00' as event_timestamp) from base
+          union all select * replace ('broken' as mmsi, timestamp '2026-11-10 05:00:00' as event_timestamp, 3480 as seconds_since_prev) from base
+          union all select * replace ('pilot' as mmsi, 'special_craft' as vessel_type_normalized) from base
+          union all select * replace ('ferry' as mmsi, 'passenger' as vessel_type_normalized) from base
+    expect:
+      rows:  # 40 steps of one run share one episode; 'broken' has three episodes
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: run, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: broken, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:00:00"}
+        - {mmsi: broken, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:01:00"}
+        - {mmsi: broken, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 04:01:00"}
+        - {mmsi: broken, anomaly_type: OVER_TYPE_LIMIT, episode_start: "2026-11-10 05:00:00"}
+
   - name: loitering_sessions_split_on_leaving_the_cell_and_on_silence
     description: >
       Two visits to the same cell are two sessions. A silence of loiter_session_break_minutes splits a session, so two
@@ -133,7 +211,8 @@ unit_tests:
   - name: risk_score_per_data_day_over_its_trailing_window
     description: >
       One score per vessel and day it was seen, over the risk_window_days ending that day (not today), bounded at 100.
-      POSITION_JUMP and SOG_GLITCH never count; an event older than the window does not count.
+      POSITION_JUMP and SOG_GLITCH never count; speed anomalies count once per episode (40 steps of one episode
+      plus a second episode = 2 x over_type_limit); an event older than the window does not count.
     model: vessel_risk_score
     overrides:
       macros:
@@ -148,9 +227,11 @@ unit_tests:
       - input: ref('vessel_speed_anomalies')
         format: sql
         rows: |
-          select '211000002' as mmsi, 'POSITION_JUMP' as anomaly_type, date '2026-10-02' as event_date
-          union all select '211000002', 'SOG_GLITCH', date '2026-10-02'
-          union all select '211000003', 'SPEED_MISMATCH', date '2026-10-01'
+          select '211000002' as mmsi, 'POSITION_JUMP' as anomaly_type, date '2026-10-02' as event_date, 'e1' as episode_id
+          union all select '211000002', 'SOG_GLITCH', date '2026-10-02', 'e2'
+          union all select '211000003', 'SPEED_MISMATCH', date '2026-10-01', 'e3'
+          union all select '211000005', 'OVER_TYPE_LIMIT', date '2026-10-02', 'e4' from unnest(generate_array(1, 40))
+          union all select '211000005', 'OVER_TYPE_LIMIT', date '2026-10-02', 'e5'
       - input: ref('vessel_loitering')
         format: sql
         rows: |
@@ -160,8 +241,9 @@ unit_tests:
         rows: |
           select mmsi, 'name' as vessel_name, 'cargo' as vessel_type, 'DE' as flag_country,
                  cast(null as string) as last_known_port, date '2026-10-02' as date_day
-          from unnest(['211000001', '211000002', '211000003', '211000004']) as mmsi
+          from unnest(['211000001', '211000002', '211000003', '211000004', '211000005']) as mmsi
     expect:
       rows:
         - {mmsi: "211000001", score_date: "2026-10-02", risk_points: 150, risk_score: 100}
         - {mmsi: "211000003", score_date: "2026-10-02", risk_points: 18, risk_score: 18}
+        - {mmsi: "211000005", score_date: "2026-10-02", risk_points: 10, risk_score: 10}

@@ -65,7 +65,7 @@
         <span class="tag">Analytics layer · hourly</span>
         <h3>Understand behaviour over time</h3>
         <p>Bronze and Silver are Delta Lake tables on Google Cloud Storage, appended exactly once and compacted every hour. BigQuery reads them in place as BigLake tables, and dbt models them through staging and intermediate layers into eight gold tables: vessel activity, port traffic, dark events, speed anomalies, loitering, erratic course, a daily risk score and data-quality metrics. Airflow runs it every hour.</p>
-        <ul class="facts"><li>Bronze → Silver → staging → intermediate → gold</li><li>Contracts, unit tests, stored test failures</li><li><span data-fact="dbt_tests">65</span> dbt data tests after each run</li></ul>
+        <ul class="facts"><li>Bronze → Silver → staging → intermediate → gold</li><li>Contracts, unit tests, stored test failures</li><li><span data-fact="dbt_tests">68</span> dbt data tests after each run</li></ul>
       </article>
     </div>
   </div>
@@ -141,7 +141,7 @@
       <div class="panel wide">
         <h3>Risk score <small>per vessel and data day over the trailing 30 days; here the window holds the hours of this run</small></h3>
         <div class="tablewrap"><table id="risk"></table></div>
-        <p class="note">A documented heuristic, not an accusation: points per event (an AIS gap 5-15, a speed mismatch 15, a speed over the type's limit 5, a sudden speed change 2, a loitering session 3), capped at 100. The top of the list is ferries, tugs and special craft that change speed all day, which is what a heuristic without a real port catalogue does.</p>
+        <p class="note">A documented heuristic, not an accusation: points per event (an AIS gap 5-15, a speed mismatch 15, a speed over the type's limit 5, a sudden speed change 2, a loitering session 3), capped at 100. Speed anomalies count once per episode: a fast run of twenty minutes is one event, not forty steps between pings. With that and speed limits calibrated on the data (pilot, rescue and patrol boats and fast ferries run 30-37 knots), no vessel reaches the cap on this day; before, 21 tied at 100.</p>
       </div>
 
       <div class="panel wide">
@@ -229,7 +229,7 @@
   <div class="counters big">
     <div><b data-fact="unit_tests">262</b><span>unit tests</span></div>
     <div><b data-fact="smoke_tests">1</b><span>Spark smoke test</span></div>
-    <div><b data-fact="dbt_tests">65</b><span>dbt data tests</span></div>
+    <div><b data-fact="dbt_tests">68</b><span>dbt data tests</span></div>
     <div><b>CI</b><span>on every push</span></div>
   </div>
   <div class="two">

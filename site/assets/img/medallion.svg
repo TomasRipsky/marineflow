@@ -81,7 +81,7 @@
   <text class="m" x="830" y="320">vessel_loitering · vessel_erratic_course</text>
   <text class="m" x="830" y="338">vessel_risk_score · dq_daily_metrics</text>
   <text class="sec" x="830" y="362">QUALITY</text>
-  <text class="t" x="830" y="380">· 65 data tests, contracts, unit tests</text>
+  <text class="t" x="830" y="380">· 68 data tests, contracts, unit tests</text>
   <text class="t" x="830" y="398">· failures stored in marineflow_dq</text>
   <text class="sec" x="830" y="428">RUNS</text>
   <text class="t" x="830" y="446">· hourly, through Airflow (build, then test)</text>
