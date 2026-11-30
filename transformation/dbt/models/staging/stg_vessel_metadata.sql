@@ -5,10 +5,20 @@ with metadata as (
       and mmsi is not null
 ),
 
+latest_known_type as (
+    select
+        mmsi,
+        array_agg(vessel_type_normalized order by processing_timestamp desc, vessel_type_normalized limit 1)[offset(0)]
+            as vessel_type_normalized,
+        count(distinct vessel_type_normalized) > 1 as has_conflicting_types
+    from metadata
+    where vessel_type_normalized != 'unknown'
+    group by mmsi
+),
+
 ranked as (
     select
         *,
-        count(distinct vessel_type_normalized) over (partition by mmsi) as distinct_vessel_types,
         row_number() over (
             partition by mmsi
             order by
@@ -24,16 +34,17 @@ ranked as (
 )
 
 select
-    mmsi,
-    vessel_name,
-    vessel_type_normalized,
-    imo_number,
-    callsign,
-    destination_clean,
-    draught,
-    dq_flags,
-    distinct_vessel_types > 1 as has_conflicting_types,
-    processing_timestamp      as metadata_processed_at,
-    partition_date
-from ranked
-where recency_rank = 1
+    r.mmsi,
+    r.vessel_name,
+    coalesce(k.vessel_type_normalized, 'unknown') as vessel_type_normalized,
+    r.imo_number,
+    r.callsign,
+    r.destination_clean,
+    r.draught,
+    r.dq_flags,
+    coalesce(k.has_conflicting_types, false) as has_conflicting_types,
+    r.processing_timestamp                   as metadata_processed_at,
+    r.partition_date
+from ranked r
+left join latest_known_type k using (mmsi)
+where r.recency_rank = 1

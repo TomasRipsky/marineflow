@@ -41,7 +41,9 @@ When the change touches them, also:
   ```
 
 CI (`.github/workflows/ci.yml`) runs vermin, compileall, the full pytest with Java 17, and `dbt parse` with
-dbt-bigquery 1.8.2. Nothing in CI has GCP credentials.
+the dbt of `requirements-dbt.txt` (dbt-core 1.12.7, dbt-bigquery 1.12.4), the same the Airflow image runs. Nothing in CI
+has GCP credentials. Locally: `venv/bin/pip install -r requirements-dev.txt -r requirements-dbt.txt` (one command, so the
+numpy/pandas pins of the Spark tests hold).
 
 ## Documentation standards
 

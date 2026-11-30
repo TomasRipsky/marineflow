@@ -173,7 +173,7 @@ automatic compaction.
         doc_md="Short-circuit if Silver has no new data — prevents unnecessary dbt runs.",
     )
 
-    DBT = "/home/airflow/.local/bin/dbt"
+    DBT = "/home/airflow/dbt-venv/bin/dbt"  # its own venv in the image (orchestration/Dockerfile)
     DBT_CMD = f"cd {DBT_DIR} && {DBT} {{}} --profiles-dir {DBT_PROFILES} --target prod"
 
     # ── 1b. dbt — source freshness (side branch) ───────────────────────────

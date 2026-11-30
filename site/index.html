@@ -119,6 +119,7 @@
       <div class="panel">
         <h3>Vessel types <small>gold activity summary</small></h3>
         <div id="types" class="bars h"></div>
+        <p class="note" id="types-note">"Unknown" is not a pipeline failure. AIS sends a ship's position every few seconds but its identity, type included, in a separate static message every few minutes. A ship with no static message received in this window, or one that declares type 0 ("not available"), has no type. A later type 0 never erases a type the ship declared before.</p>
       </div>
 
       <div class="panel">
@@ -226,7 +227,7 @@
 <section id="quality" class="wrap">
   <h2>Quality</h2>
   <div class="counters big">
-    <div><b data-fact="unit_tests">259</b><span>unit tests</span></div>
+    <div><b data-fact="unit_tests">262</b><span>unit tests</span></div>
     <div><b data-fact="smoke_tests">1</b><span>Spark smoke test</span></div>
     <div><b data-fact="dbt_tests">65</b><span>dbt data tests</span></div>
     <div><b>CI</b><span>on every push</span></div>

@@ -198,7 +198,7 @@ services:
   # Airflow — pipeline orchestration
   # ---------------------------------------------------------------------------
   airflow-init:
-    image: apache/airflow:2.8.1
+    image: apache/airflow:2.8.1-python3.11
     container_name: marineflow-airflow-init
     entrypoint: /bin/bash
     command:
@@ -228,7 +228,7 @@ services:
     restart: "no"
 
   airflow-webserver:
-    image: apache/airflow:2.8.1
+    image: apache/airflow:2.8.1-python3.11
     container_name: marineflow-airflow-webserver
     command: webserver
     ports:

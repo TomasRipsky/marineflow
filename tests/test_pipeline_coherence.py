@@ -213,3 +213,20 @@ class IncrementalCutoffTest(unittest.TestCase):
                     with self.subTest(model=path.stem):
                         self.assertTrue("incremental_cutoff_date(" in block or "coalesce(" in block)
         self.assertGreaterEqual(checked, 6)
+
+
+class DbtVersionTest(unittest.TestCase):
+    """Local, CI and the Airflow image run the same dbt (requirements-dbt.txt is the source)."""
+
+    def test_airflow_image_pins_the_requirements_versions(self):
+        pins = re.findall(r"^(dbt-[a-z]+)==([\d.]+)$", (ROOT / "requirements-dbt.txt").read_text(), re.M)
+        dockerfile = (ROOT / "orchestration" / "Dockerfile").read_text()
+        self.assertEqual(len(pins), 2)
+        for package, version in pins:
+            self.assertIn(f"{package}=={version}", dockerfile)
+
+    def test_ci_installs_the_requirements_file(self):
+        self.assertIn("pip install -r requirements-dbt.txt", (ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+    def test_the_dag_calls_the_image_dbt(self):
+        self.assertIn('DBT = "/home/airflow/dbt-venv/bin/dbt"', (ROOT / "orchestration" / "dags" / "marineflow_pipeline.py").read_text())

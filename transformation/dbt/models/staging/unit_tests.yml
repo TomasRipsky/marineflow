@@ -35,7 +35,10 @@ unit_tests:
         - {mmsi: "999000001", _silver_batch_id: s5, vessel_type_normalized: unknown}
 
   - name: stg_metadata_latest_row_with_deterministic_ties
-    description: "Latest processing_timestamp wins; on a tie a known type beats 'unknown'; conflicting types are flagged."
+    description: >
+      The type is the latest known one: a later message with type 'unknown' (AIS type 0, not available) does not erase
+      a type the vessel declared before. Other fields come from the latest message. Only two different known types
+      are a conflict.
     model: stg_vessel_metadata
     given:
       - input: source('silver', 'vessel_metadata')
@@ -51,7 +54,12 @@ unit_tests:
           union all select * replace ('unknown' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's2' as _silver_batch_id) from base
           union all select * replace ('cargo' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's3' as _silver_batch_id) from base
           union all select * replace ('211000002' as mmsi) from base
+          union all select * replace ('211000003' as mmsi, 'cargo' as vessel_type_normalized) from base
+          union all select * replace ('211000003' as mmsi, 'B' as vessel_name, 'unknown' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's4' as _silver_batch_id) from base
+          union all select * replace ('211000004' as mmsi, 'unknown' as vessel_type_normalized) from base
     expect:
       rows:
-        - {mmsi: "211000001", vessel_type_normalized: cargo, has_conflicting_types: true}
-        - {mmsi: "211000002", vessel_type_normalized: tanker, has_conflicting_types: false}
+        - {mmsi: "211000001", vessel_name: A, vessel_type_normalized: cargo, has_conflicting_types: true}
+        - {mmsi: "211000002", vessel_name: A, vessel_type_normalized: tanker, has_conflicting_types: false}
+        - {mmsi: "211000003", vessel_name: B, vessel_type_normalized: cargo, has_conflicting_types: false}
+        - {mmsi: "211000004", vessel_name: A, vessel_type_normalized: unknown, has_conflicting_types: false}
