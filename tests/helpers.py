@@ -1,79 +1,22 @@
-"""Shared helpers for the test suite.
-
-The Spark job modules call load_dotenv() at import time and need PySpark, so the
-tests never import them. Constants and pure functions are pulled out of the
-source with ast instead.
-"""
-import ast
-import math
-import re
+"""Shared helpers for the test suite. The processing package (processing/marineflow/) is imported directly."""
 import sys
-from collections import namedtuple
-from datetime import timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
-SPARK_DIR = ROOT / "processing" / "spark_streaming"
 DBT_DIR = ROOT / "transformation" / "dbt"
+PROCESSING_DIR = ROOT / "processing"
 
-if str(SPARK_DIR) not in sys.path:
-    sys.path.insert(0, str(SPARK_DIR))  # for `import reference_data`
-
-
-def _top_level(path):
-    return ast.parse(Path(path).read_text()).body
-
-
-def const(path, name):
-    """Evaluate a top-level `NAME = <literal expression>` without importing the module."""
-    for node in _top_level(path):
-        if isinstance(node, ast.Assign) and node.targets[0].id == name:
-            return eval(compile(ast.Expression(node.value), name, "eval"))
-    raise KeyError(f"{name} not found in {path}")
-
-
-def defines(path, name):
-    return any(isinstance(n, ast.Assign) and n.targets[0].id == name for n in _top_level(path))
-
-
-# --- hot path ---------------------------------------------------------------
-OUTPUT_FIELDS = ["mmsi", "alert_type", "severity", "description", "latitude", "longitude", "detected_at"]
-
-
-def load_hot_alerts():
-    """Namespace with the hot path constants and functions (haversine_nm, clean_sog, process_vessel)."""
-    functions = {"haversine_nm", "clean_sog", "process_vessel"}
-    constants = {"MAX_SPEED_KNOTS", "SPEED_CHANGE_SPOOFING_THRESHOLD", "SPEED_CHANGE_ACCEL_THRESHOLD",
-                 "GAP_TIMEOUT_MINUTES", "SOG_NOT_AVAILABLE", "VesselState"}
-    ns = {
-        "math": math,
-        "namedtuple": namedtuple,
-        "timedelta": timedelta,
-        "get_output_schema": lambda: SimpleNamespace(fields=[SimpleNamespace(name=n) for n in OUTPUT_FIELDS]),
-    }
-    path = SPARK_DIR / "hot_alerts.py"
-    for node in _top_level(path):
-        wanted = (isinstance(node, ast.FunctionDef) and node.name in functions) or (
-            isinstance(node, ast.Assign) and node.targets[0].id in constants)
-        if wanted:
-            exec(compile(ast.Module([node], []), str(path), "exec"), ns)
-    return ns
-
-
-def state_schema_fields():
-    """Field names of get_state_schema(), in order, read from the source."""
-    source = (SPARK_DIR / "hot_alerts.py").read_text()
-    body = source.split("def get_state_schema():", 1)[1].split("def get_output_schema", 1)[0]
-    return re.findall(r'StructField\("(\w+)"', body)
+if str(PROCESSING_DIR) not in sys.path:
+    sys.path.append(str(PROCESSING_DIR))  # for `import marineflow`
 
 
 class FakeState:
     """Stand-in for Spark's GroupState. Like the real one, it stores and returns a plain tuple
-    in state-schema order (not an object with attributes)."""
+    in state-schema order (not an object with attributes); `fields` is that schema's field names."""
 
-    def __init__(self, has_timed_out=False):
+    def __init__(self, fields, has_timed_out=False):
         self.hasTimedOut = has_timed_out
+        self.fields = fields
         self.exists, self.value, self.timeout_ms = False, None, None
 
     @property
@@ -81,7 +24,7 @@ class FakeState:
         return self.value
 
     def update(self, row):
-        assert len(row) == len(state_schema_fields()), "state must match get_state_schema()"
+        assert len(row) == len(self.fields), "state must match the state schema"
         self.exists, self.value = True, tuple(row)
 
     def setTimeoutDuration(self, ms):
@@ -89,3 +32,24 @@ class FakeState:
 
     def remove(self):
         self.exists, self.value = False, None
+
+
+def local_spark():
+    """A small local SparkSession with the package's Delta confs (needs Java, pyspark and delta-spark;
+    the Delta jar is fetched once from Maven into the Ivy cache). Workers run this interpreter."""
+    import os
+
+    from delta import configure_spark_with_delta_pip
+    from pyspark.sql import SparkSession
+
+    from marineflow.spark import DELTA_CONF
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    builder = (SparkSession.builder.master("local[2]").appName("marineflow-tests")
+               .config("spark.ui.enabled", "false")
+               .config("spark.sql.session.timeZone", "UTC")
+               .config("spark.sql.shuffle.partitions", "2"))
+    for key, value in DELTA_CONF.items():
+        builder = builder.config(key, value)
+    session = configure_spark_with_delta_pip(builder).getOrCreate()
+    session.sparkContext.setLogLevel("ERROR")
+    return session

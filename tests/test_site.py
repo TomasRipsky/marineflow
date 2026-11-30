@@ -6,6 +6,7 @@ import unittest
 import yaml
 
 from helpers import DBT_DIR, ROOT
+from test_readme import collected_tests
 
 SITE = ROOT / "site"
 HTML = (SITE / "index.html").read_text()
@@ -26,15 +27,16 @@ class FactsTest(unittest.TestCase):
 
     def test_counts_match_the_repository(self):
         compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
-        init = (ROOT / "docker-compose.yml").read_text().split("kafka-init-topics:", 1)[1].split("spark-bronze:", 1)[0]
+        init = " ".join(compose["kafka-init-topics"]["command"])
         dag = (ROOT / "orchestration/dags/marineflow_pipeline.py").read_text()
         expected = {
             "services": len(compose),
             "topics": len(set(re.findall(r"--topic ([\w-]+)", init))),
-            "gold_models": len(list((DBT_DIR / "models/gold").glob("*.sql"))),
+            "gold_models": len(list((DBT_DIR / "models/marts").glob("*.sql"))),
             "dag_tasks": len(re.findall(r'task_id="(\w+)"', dag)),
             "smoke_tests": len(list((ROOT / "tests/smoke").glob("*_smoke.py"))),
-            "unit_tests": unittest.defaultTestLoader.discover(str(ROOT / "tests")).countTestCases(),
+            "unit_tests": collected_tests(),
+            "streams": len(__import__("marineflow.streams", fromlist=["STREAMS"]).STREAMS),
             "dbt_tests": int(re.search(r"\*\*(\d+) data tests\*\*", README).group(1)),
         }
         found = facts()
@@ -45,7 +47,7 @@ class FactsTest(unittest.TestCase):
 
     def test_every_fact_is_known(self):
         names = set(facts())
-        self.assertLessEqual(names, {"services", "topics", "gold_models", "dag_tasks", "smoke_tests", "unit_tests", "dbt_tests"})
+        self.assertLessEqual(names, {"services", "topics", "gold_models", "dag_tasks", "smoke_tests", "unit_tests", "dbt_tests", "streams"})
 
 
 class FilesTest(unittest.TestCase):
@@ -117,6 +119,9 @@ class DataTest(unittest.TestCase):
         self.assertEqual(sum(b["n"] for b in d["anomaly_buckets"]), d["anomaly_total"])
         self.assertEqual(d["anomaly_total"], d["rows"]["vessel_speed_anomalies"])
         self.assertEqual(d["gold"]["vessel_days"], d["rows"]["vessel_activity_summary"])
+        self.assertEqual(d["dq"]["silver_rows"], d["silver"]["positions"])
+        self.assertEqual({b["k"] for b in d["anomaly_buckets"]} - {"POSITION_JUMP", "SPEED_MISMATCH", "OVER_TYPE_LIMIT",
+                                                                    "SUDDEN_SPEED_CHANGE", "SOG_GLITCH"}, set())
 
     def test_vessels_are_not_identifiable(self):
         d = data()

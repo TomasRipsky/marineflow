@@ -10,22 +10,66 @@ macro-paths: ["macros"]
 target-path: "target"
 clean-targets: ["target", "dbt_packages"]
 
-# =============================================================================
-# Model configuration per layer
-# =============================================================================
+vars:
+  # Detection thresholds (contract C3): same names and values as marineflow/reference/detection.py.
+  min_ping_interval_seconds: 30
+  min_jump_distance_m: 100
+  position_jump_knots: 60
+  ais_gap_minutes: 120
+  loiter_min_sog: 0.1
+  loiter_max_sog: 4.0
+  loiter_min_minutes: 180
+  loiter_session_break_minutes: 60
+  sudden_speed_change_knots: 10
+
+  # Gold-only settings.
+  sharp_turn_degrees: 45
+  sharp_turn_min_sog_knots: 5        # a turn counts as sharp only underway: harbour manoeuvres and swinging at anchor are not erratic
+  erratic_min_sharp_turns: 10        # sharp turns in a day for vessel_erratic_course (severity high above twice this)
+  incremental_reprocess_days: 1      # closed days recomputed on every run (late Silver files, the day boundary)
+  coverage_min_positions_per_hour: 10000  # fewer positions than this in an hour = the pipeline was not ingesting (the feed gives ~340k)
+  prev_ping_lookback_days: 30        # how far back a vessel's previous ping is looked up: the longest detectable AIS gap
+  loiter_lookback_hours: 24
+  metadata_lookback_days: 90         # Silver metadata partitions read to resolve a vessel's latest static data
+  risk_window_days: 30
+  risk_weights:                      # points per event in vessel_risk_score (capped at 100)
+    ais_gap_critical: 15
+    ais_gap_high: 10
+    ais_gap_medium: 5
+    port_change_gap: 8
+    speed_mismatch: 15
+    over_type_limit: 5
+    sudden_speed_change: 2
+    loitering: 3
+  dq_max_unknown_share_pct: 5
+  dq_max_bronze_silver_diff_pct: 0.1
+  dq_volume_min_ratio: 0.5
+  dq_volume_max_ratio: 2.0
+
 models:
   marineflow:
-
     staging:
-      +materialized: view          # staging = always views, never stored
-      +dataset: marineflow_silver  # the staging view lives next to the Silver tables
+      +materialized: view
+      +dataset: marineflow_silver
       +tags: ["staging"]
 
-    gold:
-      +materialized: table         # gold = persisted tables for analytics
+    intermediate:
+      +materialized: incremental
+      +dataset: marineflow_intermediate
+      +tags: ["intermediate"]
+      +on_schema_change: sync_all_columns
+
+    marts:
+      +materialized: table
       +dataset: marineflow_gold
       +tags: ["gold"]
-      +partition_by:
-        field: "date_day"
-        data_type: "date"
-      +cluster_by: ["mmsi"]
+      +on_schema_change: append_new_columns   # required with enforced contracts; dropping a column needs --full-refresh
+      +contract:
+        enforced: true
+
+data_tests:
+  marineflow:
+    +store_failures: true
+    +schema: marineflow_dq
+    staging:
+      +where: "partition_date >= date_sub(current_date(), interval 1 day)"   # Silver is external: prune or full-scan

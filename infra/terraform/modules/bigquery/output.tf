@@ -28,24 +28,14 @@ output "gold_dataset_id" {
   value       = google_bigquery_dataset.gold.dataset_id
 }
 
-# --- External Table URIs (Bronze + Silver — source of truth is GCS) ---
+# --- Lake tables (Delta on GCS, read through the BigLake connection) ---
 
-output "vessel_positions_raw_table" {
-  description = "Fully qualified external table ID for vessel_positions_raw"
-  value       = "${var.project_id}.${google_bigquery_dataset.bronze.dataset_id}.${google_bigquery_table.vessel_positions_raw.table_id}"
+output "lake_table_ids" {
+  description = "Fully qualified ID of every Bronze and Silver BigLake table, by table name"
+  value       = { for name, table in google_bigquery_table.lake : name => "${var.project_id}.${table.dataset_id}.${table.table_id}" }
 }
 
-output "vessel_positions_clean_table" {
-  description = "Fully qualified external table ID for vessel_positions_clean"
-  value       = "${var.project_id}.${google_bigquery_dataset.silver.dataset_id}.${google_bigquery_table.vessel_positions_clean.table_id}"
-}
-
-output "vessel_metadata_raw_table" {
-  description = "Fully qualified external table ID for vessel_metadata_raw"
-  value       = "${var.project_id}.${google_bigquery_dataset.bronze.dataset_id}.${google_bigquery_table.vessel_metadata_raw.table_id}"
-}
-
-output "vessel_metadata_table" {
-  description = "Fully qualified external table ID for vessel_metadata"
-  value       = "${var.project_id}.${google_bigquery_dataset.silver.dataset_id}.${google_bigquery_table.vessel_metadata.table_id}"
+output "lake_connection_service_account" {
+  description = "Service account the BigLake connection reads the lake bucket with"
+  value       = google_bigquery_connection.lake.cloud_resource[0].service_account_id
 }

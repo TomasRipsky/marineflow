@@ -3,7 +3,139 @@
 # Local development stack
 # =============================================================================
 
+# -----------------------------------------------------------------------------
+# Spark streams: one container per stream, each running
+# processing/marineflow/run.py <stream> as its command, supervised by Docker.
+# -----------------------------------------------------------------------------
+x-stream-env: &stream-env
+  GCP_PROJECT_ID: ${GCP_PROJECT_ID}
+  GCS_BUCKET: ${GCS_BUCKET}
+  GOOGLE_CLOUD_PROJECT: ${GCP_PROJECT_ID}
+  GOOGLE_APPLICATION_CREDENTIALS: /tmp/adc.json
+  PIPELINE_VERSION: ${PIPELINE_VERSION:-0.1.0}
+  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  KAFKA_TOPIC_POSITIONS: ${KAFKA_TOPIC_POSITIONS:-vessel-positions}
+  KAFKA_TOPIC_POSITIONS_BRONZE: ${KAFKA_TOPIC_POSITIONS_BRONZE:-vessel-positions-bronze}
+  KAFKA_TOPIC_METADATA: ${KAFKA_TOPIC_METADATA:-vessel-metadata}
+  KAFKA_TOPIC_METADATA_BRONZE: ${KAFKA_TOPIC_METADATA_BRONZE:-vessel-metadata-bronze}
+  KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:-vessel-alerts}
+  BRONZE_MAX_OFFSETS_PER_TRIGGER: ${BRONZE_MAX_OFFSETS_PER_TRIGGER:-4000}
+  SILVER_MAX_OFFSETS_PER_TRIGGER: ${SILVER_MAX_OFFSETS_PER_TRIGGER:-4000}
+  BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER: ${BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
+  METADATA_MAX_OFFSETS_PER_TRIGGER: ${METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
+  HOT_ALERTS_CHECKPOINT_DIR: /opt/spark/checkpoints/hot_alerts_v2
+  PYTHONPATH: /opt/spark/processing
+  STOP_MARKER_DIR: /opt/spark/run
+
+x-stream: &stream
+  image: marineflow-spark:3.5.0
+  restart: unless-stopped
+  init: true    # tini as PID 1: forwards signals and turns a JVM crash into a container exit Docker restarts
+  stop_grace_period: 60s
+  entrypoint: ["/bin/sh", "-c"]
+  depends_on:
+    kafka:
+      condition: service_healthy
+  volumes:
+    - ./processing:/opt/spark/processing
+    - ./processing/spark-conf/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
+    - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
+    - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
+    - hot-alerts-checkpoint-v2:/opt/spark/checkpoints/hot_alerts_v2
+    - stream-run:/opt/spark/run
+  networks:
+    - marineflow-net
+
+# The flags of the CLAUDE.md / README spark-submit template, minus --packages: the Kafka and Delta jars are baked
+# into the image (processing/Dockerfile). SPARK_MASTER, DRIVER_MEMORY and STREAM (the run.py arguments) come from
+# each service.
+x-gcs-submit: &gcs-submit >-
+  exec /opt/spark/bin/spark-submit --master $$SPARK_MASTER --driver-memory $$DRIVER_MEMORY
+  --conf spark.ui.prometheus.enabled=true
+  --conf spark.sql.streaming.metricsEnabled=true
+  --conf spark.hadoop.fs.gs.impl=com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem
+  --conf spark.hadoop.fs.AbstractFileSystem.gs.impl=com.google.cloud.hadoop.fs.gcs.GoogleHadoopFS
+  --conf spark.hadoop.google.cloud.auth.type=APPLICATION_DEFAULT
+  --conf spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version=2
+  --conf spark.hadoop.mapreduce.fileoutputcommitter.cleanup.skipped=true
+  --jars /opt/spark/processing/jars/gcs-connector-hadoop3-latest.jar
+  --driver-class-path /opt/spark/processing/jars/gcs-connector-hadoop3-latest.jar
+  /opt/spark/processing/marineflow/run.py $$STREAM
+
+# Hot alerts is Kafka to Kafka: no GCS jars (the Kafka jars are in the image).
+x-hot-submit: &hot-submit >-
+  exec /opt/spark/bin/spark-submit --master $$SPARK_MASTER --driver-memory $$DRIVER_MEMORY
+  --conf spark.ui.prometheus.enabled=true
+  --conf spark.sql.streaming.metricsEnabled=true
+  /opt/spark/processing/marineflow/run.py $$STREAM
+
 services:
+
+  stream-bronze-positions:
+    <<: *stream
+    build:
+      context: ./processing
+    container_name: marineflow-stream-bronze-positions
+    command: [*gcs-submit]
+    ports:
+      - "4040:4040"   # Spark UI of the busiest stream
+    environment:
+      <<: *stream-env
+      STREAM: bronze_positions
+      SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 1g
+
+  stream-silver-positions:
+    <<: *stream
+    container_name: marineflow-stream-silver-positions
+    command: [*gcs-submit]
+    environment:
+      <<: *stream-env
+      STREAM: silver_positions
+      SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 1g
+
+  stream-bronze-metadata:
+    <<: *stream
+    container_name: marineflow-stream-bronze-metadata
+    command: [*gcs-submit]
+    environment:
+      <<: *stream-env
+      STREAM: bronze_metadata
+      SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 512m
+
+  stream-silver-metadata:
+    <<: *stream
+    container_name: marineflow-stream-silver-metadata
+    command: [*gcs-submit]
+    environment:
+      <<: *stream-env
+      STREAM: silver_metadata
+      SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 512m
+
+  stream-hot-alerts:
+    <<: *stream
+    container_name: marineflow-stream-hot-alerts
+    command: [*hot-submit]
+    environment:
+      <<: *stream-env
+      STREAM: hot_alerts
+      SPARK_MASTER: local[2]
+      DRIVER_MEMORY: 1g
+
+  # Hourly OPTIMIZE and daily VACUUM of the Delta tables (run.py maintain), decoupled from the streams.
+  # Stops on the marker lake_maintenance.stop like a stream; no Prometheus target.
+  lake-maintenance:
+    <<: *stream
+    container_name: marineflow-lake-maintenance
+    command: [*gcs-submit]
+    environment:
+      <<: *stream-env
+      STREAM: maintain
+      SPARK_MASTER: local[1]
+      DRIVER_MEMORY: 1g
 
   # ---------------------------------------------------------------------------
   # Kafka — local broker (KRaft mode, no Zookeeper). It is the ingestion
@@ -61,139 +193,6 @@ services:
     networks:
       - marineflow-net
     restart: "no"
-
-  # ---------------------------------------------------------------------------
-  # Spark Bronze Positions — reads Kafka vessel-positions, writes GCS + Kafka
-  # vessel-positions-bronze.
-  # Each job runs in its own container to avoid concurrent checkpoint conflicts.
-  # ---------------------------------------------------------------------------
-  spark-bronze:
-    build:
-      context: ./processing
-      dockerfile: Dockerfile
-    image: marineflow-spark:3.5.0
-    container_name: marineflow-spark-bronze
-    entrypoint: ["/bin/sleep", "infinity"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
-      - GCS_BUCKET=${GCS_BUCKET}
-      - GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}
-      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json
-      - PIPELINE_VERSION=${PIPELINE_VERSION:-0.1.0}
-      - SPARK_MASTER=local[2]
-      - SPARK_DRIVER_MEMORY=2g
-      # Internal Docker hostname:port — NOT the host's localhost:9092
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-      - KAFKA_TOPIC_POSITIONS=${KAFKA_TOPIC_POSITIONS:-vessel-positions}
-      - KAFKA_TOPIC_POSITIONS_BRONZE=${KAFKA_TOPIC_POSITIONS_BRONZE:-vessel-positions-bronze}
-      - BRONZE_MAX_OFFSETS_PER_TRIGGER=${BRONZE_MAX_OFFSETS_PER_TRIGGER:-4000}
-    ports:
-      - "4040:4040"
-    volumes:
-      - ./processing:/opt/spark/processing
-      - ./processing/spark-conf/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
-      - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
-      - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-      - spark-ivy-cache:/opt/spark/.ivy2
-    networks:
-      - marineflow-net
-
-  # ---------------------------------------------------------------------------
-  # Spark Silver Positions — reads Kafka vessel-positions-bronze, writes GCS silver/vessel_positions
-  # ---------------------------------------------------------------------------
-  spark-silver-positions:
-    build:
-      context: ./processing
-      dockerfile: Dockerfile
-    image: marineflow-spark:3.5.0
-    container_name: marineflow-spark-silver-positions
-    entrypoint: ["/bin/sleep", "infinity"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
-      - GCS_BUCKET=${GCS_BUCKET}
-      - GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}
-      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json
-      - BQ_DATASET_SILVER=marineflow_silver
-      - SPARK_MASTER=local[2]
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-      - KAFKA_TOPIC_POSITIONS_BRONZE=${KAFKA_TOPIC_POSITIONS_BRONZE:-vessel-positions-bronze}
-      - SILVER_MAX_OFFSETS_PER_TRIGGER=${SILVER_MAX_OFFSETS_PER_TRIGGER:-4000}
-    volumes:
-      - ./processing:/opt/spark/processing
-      - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
-      - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-      - spark-ivy-cache:/opt/spark/.ivy2
-    networks:
-      - marineflow-net
-
-  # ---------------------------------------------------------------------------
-  # Spark Bronze Metadata — reads Kafka vessel-metadata, writes GCS + Kafka
-  # ---------------------------------------------------------------------------
-  spark-bronze-metadata:
-    build:
-      context: ./processing
-      dockerfile: Dockerfile
-    image: marineflow-spark:3.5.0
-    container_name: marineflow-spark-bronze-metadata
-    entrypoint: ["/bin/sleep", "infinity"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
-      - GCS_BUCKET=${GCS_BUCKET}
-      - GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}
-      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json
-      - PIPELINE_VERSION=${PIPELINE_VERSION:-0.1.0}
-      - SPARK_MASTER=local[2]
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-      - KAFKA_TOPIC_METADATA=${KAFKA_TOPIC_METADATA:-vessel-metadata}
-      - KAFKA_TOPIC_METADATA_BRONZE=${KAFKA_TOPIC_METADATA_BRONZE:-vessel-metadata-bronze}
-      - BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER=${BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
-    volumes:
-      - ./processing:/opt/spark/processing
-      - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
-      - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-      - spark-ivy-cache:/opt/spark/.ivy2
-    networks:
-      - marineflow-net
-
-  # ---------------------------------------------------------------------------
-  # Spark Silver Metadata — reads Kafka vessel-metadata-bronze
-  # ---------------------------------------------------------------------------
-  spark-silver-metadata:
-    build:
-      context: ./processing
-      dockerfile: Dockerfile
-    image: marineflow-spark:3.5.0
-    container_name: marineflow-spark-silver-metadata
-    entrypoint: ["/bin/sleep", "infinity"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      - GCP_PROJECT_ID=${GCP_PROJECT_ID}
-      - GCS_BUCKET=${GCS_BUCKET}
-      - GOOGLE_CLOUD_PROJECT=${GCP_PROJECT_ID}
-      - GOOGLE_APPLICATION_CREDENTIALS=/tmp/adc.json
-      - BQ_DATASET_SILVER=marineflow_silver
-      - SPARK_MASTER=local[2]
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-      - KAFKA_TOPIC_METADATA_BRONZE=${KAFKA_TOPIC_METADATA_BRONZE:-vessel-metadata-bronze}
-      - METADATA_MAX_OFFSETS_PER_TRIGGER=${METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
-    volumes:
-      - ./processing:/opt/spark/processing
-      - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
-      - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-      - spark-ivy-cache:/opt/spark/.ivy2
-    networks:
-      - marineflow-net
 
   # ---------------------------------------------------------------------------
   # Airflow — pipeline orchestration
@@ -324,32 +323,6 @@ services:
       - marineflow-net
 
   # ---------------------------------------------------------------------------
-  # Spark Hot Alerts — speed layer, Kafka-to-Kafka only, no GCS/BigQuery
-  # ---------------------------------------------------------------------------
-  spark-hot-alerts:
-    build:
-      context: ./processing
-      dockerfile: Dockerfile
-    image: marineflow-spark:3.5.0
-    container_name: marineflow-spark-hot-alerts
-    entrypoint: ["/bin/sleep", "infinity"]
-    depends_on:
-      kafka:
-        condition: service_healthy
-    environment:
-      - SPARK_MASTER=local[2]
-      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
-      - KAFKA_TOPIC_POSITIONS_BRONZE=${KAFKA_TOPIC_POSITIONS_BRONZE:-vessel-positions-bronze}
-      - KAFKA_TOPIC_ALERTS=${KAFKA_TOPIC_ALERTS:-vessel-alerts}
-    volumes:
-      - ./processing:/opt/spark/processing
-      - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
-      - hot-alerts-checkpoint:/opt/spark/checkpoints/hot_alerts
-      - spark-ivy-cache:/opt/spark/.ivy2
-    networks:
-      - marineflow-net
-
-  # ---------------------------------------------------------------------------
   # Prometheus — pipeline metrics
   # ---------------------------------------------------------------------------
   prometheus:
@@ -392,8 +365,8 @@ volumes:
   grafana-data:
   airflow-logs:
   kafka-data:
-  spark-ivy-cache:
-  hot-alerts-checkpoint:
+  hot-alerts-checkpoint-v2:
+  stream-run:
 
 # =============================================================================
 # Networks

@@ -1,0 +1,100 @@
+unit_tests:
+
+  - name: steps_previous_ping_crosses_the_incremental_cutoff
+    description: >
+      The first ping after the cutoff gets its previous ping from an older day (an AIS gap of 7.5 days); a vessel
+      whose last ping is older than prev_ping_lookback_days gets none. Close pings (under the minimum interval or
+      distance) are not measurable, and a measurable step above position_jump_knots is a position jump.
+    model: int_position_steps
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        incremental_cutoff_override: "2026-11-10"
+    given:
+      - input: this
+        format: sql
+        rows: select date '2026-11-11' as event_date
+      - input: ref('stg_vessel_positions')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'DE' as flag_country, 'cargo' as vessel_type_normalized,
+                   10.0 as latitude, 20.0 as longitude, 'x' as ocean_region, cast(null as string) as port_name,
+                   cast(null as string) as port_country, false as is_in_port_zone, 10.0 as speed_over_ground,
+                   90.0 as course_over_ground, 90 as heading, cast(null as string) as navigational_status, cast(null as string) as destination_clean,
+                   cast([] as array<string>) as dq_flags, timestamp '2026-11-10 00:00:00' as event_timestamp,
+                   date '2026-11-10' as partition_date, 'aisstream_live' as _source_system, 'v2' as _pipeline_version
+          )
+          select * from base
+          union all select * replace (10.005 as latitude, timestamp '2026-11-10 00:00:10' as event_timestamp) from base
+          union all select * replace (10.505 as latitude, timestamp '2026-11-10 00:01:00' as event_timestamp) from base
+          union all select * replace (10.5055 as latitude, timestamp '2026-11-10 00:02:00' as event_timestamp) from base
+          union all select * replace (10.5075 as latitude, timestamp '2026-11-10 00:04:00' as event_timestamp) from base
+          union all select * replace ('211000002' as mmsi, timestamp '2026-11-10 01:00:00' as event_timestamp) from base
+      - input: ref('int_ingestion_hours')
+        format: sql
+        rows: |
+          select date(h) as event_date, h as hour, 50000 as positions, 1000 as vessels, true as is_covered
+          from unnest(generate_timestamp_array(timestamp '2026-10-01 00:00:00', timestamp '2026-11-11 00:00:00', interval 1 hour)) as h
+      - input: ref('int_vessel_last_ping_daily')
+        format: sql
+        rows: |
+          select '211000001' as mmsi, date '2026-11-02' as event_date,
+                 struct(timestamp '2026-11-02 12:00:00' as event_timestamp, 10.0 as latitude, 20.0 as longitude,
+                        10.0 as speed_over_ground, 90.0 as course_over_ground, 90 as heading, cast(null as string) as port_name) as last_ping
+          union all
+          select '211000002', date '2026-09-01',
+                 struct(timestamp '2026-09-01 12:00:00', 10.0, 20.0, 10.0, 90.0, 90, cast(null as string))
+    expect:
+      rows:
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:00:00", seconds_since_prev: 648000, is_measurable_step: false, is_position_jump: false}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:00:10", seconds_since_prev: 10, is_measurable_step: false, is_position_jump: false}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:01:00", seconds_since_prev: 50, is_measurable_step: true, is_position_jump: true}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:02:00", seconds_since_prev: 60, is_measurable_step: false, is_position_jump: false}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:04:00", seconds_since_prev: 120, is_measurable_step: true, is_position_jump: false}
+        - {mmsi: "211000002", event_timestamp: "2026-11-10 01:00:00", seconds_since_prev: null, is_measurable_step: false, is_position_jump: false}
+
+  - name: steps_silence_over_an_ingestion_outage_is_not_the_vessels
+    description: >
+      Two vessels are silent for three hours. For one the pipeline covered every hour (an observed gap); for the
+      other it received nothing during one of them (an outage of ours), so the silence is not attributed to it.
+    model: int_position_steps
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('stg_vessel_positions')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'DE' as flag_country, 'cargo' as vessel_type_normalized,
+                   10.0 as latitude, 20.0 as longitude, 'x' as ocean_region, cast(null as string) as port_name,
+                   cast(null as string) as port_country, false as is_in_port_zone, 10.0 as speed_over_ground,
+                   90.0 as course_over_ground, 90 as heading, cast(null as string) as navigational_status,
+                   cast(null as string) as destination_clean, cast([] as array<string>) as dq_flags,
+                   timestamp '2026-11-10 00:30:00' as event_timestamp, date '2026-11-10' as partition_date,
+                   'aisstream_live' as _source_system, 'v2' as _pipeline_version
+          )
+          select * from base
+          union all select * replace (10.3 as latitude, timestamp '2026-11-10 03:30:00' as event_timestamp) from base
+          union all select * replace ('211000002' as mmsi, timestamp '2026-11-10 10:30:00' as event_timestamp) from base
+          union all select * replace ('211000002' as mmsi, 10.3 as latitude, timestamp '2026-11-10 13:30:00' as event_timestamp) from base
+      - input: ref('int_ingestion_hours')
+        format: sql
+        rows: |
+          select date(h) as event_date, h as hour, if(h = timestamp '2026-11-10 12:00:00', 0, 50000) as positions,
+                 1000 as vessels, h != timestamp '2026-11-10 12:00:00' as is_covered
+          from unnest(generate_timestamp_array(timestamp '2026-11-10 00:00:00', timestamp '2026-11-10 23:00:00', interval 1 hour)) as h
+      - input: ref('int_vessel_last_ping_daily')
+        format: sql
+        rows: |
+          select '0' as mmsi, date '2026-01-01' as event_date,
+                 struct(timestamp '2026-01-01 00:00:00' as event_timestamp, 0.0 as latitude, 0.0 as longitude,
+                        0.0 as speed_over_ground, 0.0 as course_over_ground, 0 as heading, cast(null as string) as port_name) as last_ping
+    expect:
+      rows:
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:30:00", gap_observed: true}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 03:30:00", gap_observed: true}
+        - {mmsi: "211000002", event_timestamp: "2026-11-10 10:30:00", gap_observed: true}
+        - {mmsi: "211000002", event_timestamp: "2026-11-10 13:30:00", gap_observed: false}

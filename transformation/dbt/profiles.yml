@@ -12,6 +12,16 @@ marineflow:
       timeout_seconds: 300
       priority: interactive
 
+    test:
+      type: bigquery
+      method: oauth
+      project: marineflow-489815
+      dataset: marineflow_gold
+      location: US
+      threads: 4
+      timeout_seconds: 300
+      priority: interactive
+
     prod:
       type: bigquery
       method: oauth

@@ -1,0 +1,167 @@
+unit_tests:
+
+  - name: dark_events_detect_gaps_at_the_threshold
+    description: "A silence of exactly ais_gap_minutes opens a gap, one second less does not; long far gaps are CRITICAL."
+    model: vessel_dark_events
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_position_steps')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'DE' as flag_country, 'cargo' as vessel_type_normalized,
+                   timestamp '2026-11-10 02:00:00' as prev_event_timestamp, timestamp '2026-11-10 04:00:00' as event_timestamp,
+                   7200 as seconds_since_prev, 10.0 as prev_latitude, 20.0 as prev_longitude, 10.1 as latitude,
+                   20.0 as longitude, 'x' as ocean_region, cast(null as string) as port_country,
+                   cast(null as string) as prev_port_name, cast(null as string) as port_name, 11000.0 as distance_m,
+                   date '2026-11-10' as event_date, true as gap_observed
+          )
+          select * from base
+          union all select * replace ('211000002' as mmsi, 7199 as seconds_since_prev) from base
+          union all select * replace ('211000004' as mmsi, false as gap_observed) from base
+          union all select * replace ('211000003' as mmsi, 648000 as seconds_since_prev,
+                                      timestamp '2026-11-02 16:00:00' as prev_event_timestamp,
+                                      150000.0 as distance_m, 'Rotterdam' as prev_port_name, 'Hamburg' as port_name,
+                                      'DE' as port_country) from base
+    expect:
+      rows:
+        - {mmsi: "211000001", gap_minutes: 120, severity: MEDIUM, reappeared_in_other_port: false}
+        - {mmsi: "211000003", gap_minutes: 10800, severity: CRITICAL, reappeared_in_other_port: true}
+
+  - name: speed_anomalies_classification
+    description: >
+      Position jumps are classified as data errors; over-limit speeds split into SPEED_MISMATCH and OVER_TYPE_LIMIT
+      by the reported SOG; a reported SOG jump is SUDDEN_SPEED_CHANGE only when the track's calculated speed changed
+      as much, otherwise SOG_GLITCH; pings closer than min_ping_interval_seconds and jitter below min_jump_distance_m
+      are ignored.
+    model: vessel_speed_anomalies
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_position_steps')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 'A' as vessel_name, 'cargo' as vessel_type_normalized, 'DE' as flag_country,
+                   'x' as ocean_region, cast(null as string) as port_country, timestamp '2026-11-10 04:00:00' as event_timestamp,
+                   date '2026-11-10' as event_date, 60 as seconds_since_prev, 3000.0 as distance_m,
+                   12.0 as speed_over_ground, 12.0 as calculated_speed_knots, 0.0 as speed_change_knots,
+                   10.0 as latitude, 20.0 as longitude, true as is_measurable_step, false as is_position_jump
+          )
+          select * replace ('jump' as mmsi, 100.0 as calculated_speed_knots, true as is_position_jump) from base
+          union all select * replace ('mismatch' as mmsi, 30.0 as calculated_speed_knots) from base
+          union all select * replace ('over_limit' as mmsi, 30.0 as calculated_speed_knots, 29.0 as speed_over_ground) from base
+          union all select * replace ('sudden' as mmsi, timestamp '2026-11-10 03:59:00' as event_timestamp, 1.0 as calculated_speed_knots) from base
+          union all select * replace ('sudden' as mmsi, 11.0 as speed_change_knots) from base
+          union all select * replace ('glitch' as mmsi, timestamp '2026-11-10 03:59:00' as event_timestamp) from base
+          union all select * replace ('glitch' as mmsi, 11.0 as speed_change_knots) from base
+          union all select * replace ('too_close' as mmsi, 10 as seconds_since_prev, 40.0 as calculated_speed_knots, 15.0 as speed_change_knots, false as is_measurable_step) from base
+          union all select * replace ('jitter' as mmsi, 50.0 as distance_m, 30.0 as calculated_speed_knots, 0.0 as speed_over_ground, false as is_measurable_step) from base
+          union all select * replace ('normal' as mmsi) from base
+    expect:
+      rows:
+        - {mmsi: jump, anomaly_type: POSITION_JUMP}
+        - {mmsi: mismatch, anomaly_type: SPEED_MISMATCH}
+        - {mmsi: over_limit, anomaly_type: OVER_TYPE_LIMIT}
+        - {mmsi: sudden, anomaly_type: SUDDEN_SPEED_CHANGE}
+        - {mmsi: glitch, anomaly_type: SOG_GLITCH}
+
+  - name: loitering_sessions_split_on_leaving_the_cell_and_on_silence
+    description: >
+      Two visits to the same cell are two sessions. A silence of loiter_session_break_minutes splits a session, so two
+      two-hour halves are both too short (the old model reported one 5.5 h session).
+    model: vessel_loitering
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_position_steps')
+        format: sql
+        rows: |
+          with pings as (
+            select 'A' as mmsi, ts, if(ts = timestamp '2026-11-10 04:00:00', 10.5, 10.0) as latitude
+            from unnest(generate_timestamp_array(timestamp '2026-11-10 00:00:00', timestamp '2026-11-10 08:00:00', interval 30 minute)) as ts
+            union all
+            select 'B', ts, 10.0
+            from unnest(generate_timestamp_array(timestamp '2026-11-10 00:00:00', timestamp '2026-11-10 05:30:00', interval 30 minute)) as ts
+            where ts not between timestamp '2026-11-10 02:01:00' and timestamp '2026-11-10 03:29:00'
+          )
+          select
+            mmsi, 'name' as vessel_name, 'cargo' as vessel_type_normalized, 'DE' as flag_country, 'x' as ocean_region,
+            ts as event_timestamp, date(ts) as event_date,
+            timestamp_diff(ts, lag(ts) over (partition by mmsi order by ts), second) as seconds_since_prev,
+            1.0 as speed_over_ground, 5 as heading_change_degrees, latitude, 20.0 as longitude,
+            cast(null as string) as navigational_status, false as is_in_port_zone
+          from pings
+    expect:
+      rows:
+        - {mmsi: A, window_start: "2026-11-10 00:00:00", window_end: "2026-11-10 03:30:00", duration_minutes: 210}
+        - {mmsi: A, window_start: "2026-11-10 04:30:00", window_end: "2026-11-10 08:00:00", duration_minutes: 210}
+
+  - name: loitering_open_session_is_rebuilt_not_duplicated
+    description: >
+      A session stored by the previous run and still open at the cutoff is rebuilt from its own start (same id), and
+      pings before that start are not pulled in, so the run cannot store a second, overlapping session.
+    model: vessel_loitering
+    overrides:
+      macros:
+        is_incremental: true
+      vars:
+        incremental_cutoff_override: "2026-11-11"
+    given:
+      - input: this
+        format: sql
+        rows: |
+          select 'stored' as loiter_event_id, 'A' as mmsi, timestamp '2026-11-09 22:00:00' as window_start,
+                 timestamp '2026-11-10 01:00:00' as window_end, date '2026-11-09' as event_date
+      - input: ref('int_position_steps')
+        format: sql
+        rows: |
+          select
+            'A' as mmsi, 'name' as vessel_name, 'cargo' as vessel_type_normalized, 'DE' as flag_country, 'x' as ocean_region,
+            ts as event_timestamp, date(ts) as event_date, 1800 as seconds_since_prev, 1.0 as speed_over_ground,
+            5 as heading_change_degrees, 10.0 as latitude, 20.0 as longitude,
+            cast(null as string) as navigational_status, false as is_in_port_zone
+          from unnest(generate_timestamp_array(timestamp '2026-11-09 18:30:00', timestamp '2026-11-10 02:00:00', interval 30 minute)) as ts
+    expect:
+      rows:
+        - {mmsi: A, window_start: "2026-11-09 22:00:00", window_end: "2026-11-10 02:00:00", duration_minutes: 240}
+
+  - name: risk_score_per_data_day_over_its_trailing_window
+    description: >
+      One score per vessel and day it was seen, over the risk_window_days ending that day (not today), bounded at 100.
+      POSITION_JUMP and SOG_GLITCH never count; an event older than the window does not count.
+    model: vessel_risk_score
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('vessel_dark_events')
+        format: sql
+        rows: |
+          select '211000001' as mmsi, 'CRITICAL' as severity, false as reappeared_in_other_port, date '2026-10-02' as event_date
+          from unnest(generate_array(1, 10))
+          union all select '211000004', 'MEDIUM', false, date '2026-09-02'
+      - input: ref('vessel_speed_anomalies')
+        format: sql
+        rows: |
+          select '211000002' as mmsi, 'POSITION_JUMP' as anomaly_type, date '2026-10-02' as event_date
+          union all select '211000002', 'SOG_GLITCH', date '2026-10-02'
+          union all select '211000003', 'SPEED_MISMATCH', date '2026-10-01'
+      - input: ref('vessel_loitering')
+        format: sql
+        rows: |
+          select '211000003' as mmsi, date '2026-10-02' as event_date
+      - input: ref('vessel_activity_summary')
+        format: sql
+        rows: |
+          select mmsi, 'name' as vessel_name, 'cargo' as vessel_type, 'DE' as flag_country,
+                 cast(null as string) as last_known_port, date '2026-10-02' as date_day
+          from unnest(['211000001', '211000002', '211000003', '211000004']) as mmsi
+    expect:
+      rows:
+        - {mmsi: "211000001", score_date: "2026-10-02", risk_points: 150, risk_score: 100}
+        - {mmsi: "211000003", score_date: "2026-10-02", risk_points: 18, risk_score: 18}

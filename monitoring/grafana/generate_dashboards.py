@@ -14,8 +14,9 @@ What the data sources really expose (measured against a running stack, not assum
   * Spark drivers (Prometheus): metrics_local_<appId>_driver_spark_streaming_<query>_<metric>, where
     <metric> is inputRate_total_Value, processingRate_total_Value or latency_Value, plus
     metrics_local_<appId>_driver_jvm_heap_{used,max}_Value. Series carry the labels job, job_role
-    (bronze | silver) and entity (positions | metadata). The rate and latency series only exist for
-    jobs started with --conf spark.sql.streaming.metricsEnabled=true.
+    (bronze | silver | hot) and entity (positions | metadata | alerts). The rate and latency series only
+    exist for jobs started with --conf spark.sql.streaming.metricsEnabled=true. The scrape jobs are the
+    five streams, named stream-*.
   * kafka-exporter (Prometheus): kafka_brokers, kafka_topic_partitions and
     kafka_topic_partition_{current,oldest}_offset, all labelled by topic. It exposes NO
     kafka_consumergroup_* metrics: Spark's Kafka source does not commit offsets to Kafka, so a
@@ -44,6 +45,9 @@ TOPIC_COLORS = {
     "dead-letter-queue": "yellow",
 }
 TRIGGER_MS = 30000          # every streaming job runs on a 30-second trigger
+SPARK_JOBS = "stream-.*"
+STREAMS = 5
+STREAMS_UP = 'count(up{job=~"%s"} == 1)' % SPARK_JOBS
 
 
 # ---------------------------------------------------------------------------------------------
@@ -224,9 +228,9 @@ def overview():
               {"type": "special", "options": {"match": "null+nan", "result": {"text": "DOWN", "color": "red", "index": 1}}}]
     d.add(stat("Kafka broker", "kafka_brokers", 0, 3, th=thresholds("red", (1, "green")), mappings=up_map,
                spark_line=False, description="Brokers reported by kafka-exporter."))
-    d.add(stat("Spark jobs up", 'count(up{job=~"spark-.*"} == 1)', 4, 3, suffix=" / 4",
-               th=thresholds("red", (1, "orange"), (4, "green")), spark_line=False,
-               description="The four GCS-writing jobs that Prometheus scrapes. Hot Alerts has no scrape target."))
+    d.add(stat("Spark jobs up", STREAMS_UP, 4, 3, suffix=" / %d" % STREAMS,
+               th=thresholds("red", (1, "orange"), (STREAMS, "green")), spark_line=False,
+               description="Streams with a live driver, out of the five."))
     d.add(stat("Positions / s", topic_rate("vessel-positions").replace("sum by (topic) ", "sum "), 8, 3,
                th=thresholds("blue"), decimals=1,
                description="Position messages per second entering Kafka."))
@@ -276,7 +280,7 @@ def overview():
                    % (NOT_INTERNAL, NOT_INTERNAL),
                    0, 16, 8, 8, description="Messages currently stored in each topic.", overrides=topic_overrides(),
                    th=thresholds("blue")))
-    d.add(state_timeline("Service availability", 'up{job=~"spark-.*|kafka-exporter"}', 8, 16, 8, 8, "{{job}}",
+    d.add(state_timeline("Service availability", 'up{job=~"%s|kafka-exporter"}' % SPARK_JOBS, 8, 16, 8, 8, "{{job}}",
                          description="Prometheus scrape status of each target."))
     d.add(gauge("Spark JVM heap used",
                 "sum by (job) (%s) / sum by (job) (%s)" % (jvm("used"), jvm("max")), 16, 16, 8, 8, "{{job}}",
@@ -328,9 +332,9 @@ def live():
                                    "config": {"blur": 12, "radius": 5, "weight": {"fixed": 1, "min": 0, "max": 1}}}]}})
 
     severity = [{"type": "value", "options": {"high": {"color": "red", "index": 0}, "medium": {"color": "orange", "index": 1}}}]
-    kinds = [{"type": "value", "options": {"GPS_SPOOFING": {"color": "dark-red", "index": 0},
-                                            "IMPOSSIBLE_SPEED": {"color": "red", "index": 1},
-                                            "SUDDEN_ACCELERATION": {"color": "orange", "index": 2},
+    kinds = [{"type": "value", "options": {"SPEED_MISMATCH": {"color": "dark-red", "index": 0},
+                                            "OVER_SPEED_LIMIT": {"color": "red", "index": 1},
+                                            "SUDDEN_SPEED_CHANGE": {"color": "orange", "index": 2},
                                             "AIS_GAP": {"color": "yellow", "index": 3}}}]
     d.add({"type": "table", "title": "Latest alerts", "datasource": KAFKA,
            "description": "The 8 newest alerts raised by the hot path.",
@@ -371,9 +375,9 @@ def live():
 # ---------------------------------------------------------------------------------------------
 def spark_dashboard():
     job_var = {"name": "job", "label": "Job", "type": "query", "datasource": PROM,
-               "definition": 'label_values(up{job=~"spark-.*"}, job)',
-               "query": {"query": 'label_values(up{job=~"spark-.*"}, job)', "refId": "job"}, "refresh": 2,
-               "includeAll": True, "multi": True, "allValue": "spark-.*", "sort": 1,
+               "definition": 'label_values(up{job=~"%s"}, job)' % SPARK_JOBS,
+               "query": {"query": 'label_values(up{job=~"%s"}, job)' % SPARK_JOBS, "refId": "job"}, "refresh": 2,
+               "includeAll": True, "multi": True, "allValue": SPARK_JOBS, "sort": 1,
                "current": {"selected": True, "text": ["All"], "value": ["$__all"]}}
     d = Dashboard("marineflow-spark", "MarineFlow: Spark streaming",
                   "Throughput, latency and memory of the Spark Structured Streaming jobs.", templating=[job_var])
@@ -389,7 +393,7 @@ def spark_dashboard():
     d.add(stat("Batch latency", "max(%s)" % spark("latency_Value", j), 12, 3, w=6, unit="ms",
                th=thresholds("green", (18000, "orange"), (TRIGGER_MS, "red")), decimals=0,
                description="Slowest micro-batch of the selected jobs. Above the 30 s trigger a job falls behind."))
-    d.add(stat("Jobs up", 'count(up{job=~"spark-.*"%s} == 1)' % j, 18, 3, w=6, suffix=" jobs",
+    d.add(stat("Jobs up", 'count(up{job=~"$job"} == 1)', 18, 3, w=6, suffix=" jobs",
                th=thresholds("red", (1, "green")), spark_line=False))
 
     d.add(timeseries("Input rate", [target("sum by (job) (%s)" % spark("inputRate_total_Value", j), "{{job}}")],

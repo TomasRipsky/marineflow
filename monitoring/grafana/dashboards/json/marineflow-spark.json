@@ -41,15 +41,15 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "definition": "label_values(up{job=~\"spark-.*\"}, job)",
+        "definition": "label_values(up{job=~\"stream-.*\"}, job)",
         "query": {
-          "query": "label_values(up{job=~\"spark-.*\"}, job)",
+          "query": "label_values(up{job=~\"stream-.*\"}, job)",
           "refId": "job"
         },
         "refresh": 2,
         "includeAll": true,
         "multi": true,
-        "allValue": "spark-.*",
+        "allValue": "stream-.*",
         "sort": 1,
         "current": {
           "selected": true,
@@ -314,7 +314,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(up{job=~\"spark-.*\", job=~\"$job\"} == 1)",
+          "expr": "count(up{job=~\"$job\"} == 1)",
           "legendFormat": "",
           "editorMode": "code",
           "instant": false,

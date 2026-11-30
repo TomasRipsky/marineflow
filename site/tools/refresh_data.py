@@ -1,7 +1,10 @@
 """Refresh site/assets/data.js from the real BigQuery tables (read-only queries).
 
     python3 site/tools/refresh_data.py            # needs the `bq` CLI and gcloud credentials
-    python3 site/tools/refresh_data.py --project my-project
+    python3 site/tools/refresh_data.py --project my-project --date 2026-10-02
+
+The snapshot is one data day (by default the Silver day with the most positions): every query filters on it, so
+the counts agree with each other.
 
 Every number on the site's "results" sections comes from here, so each one can be traced to a query below.
 Vessels are shown without names and with the MMSI masked (first six digits only): the site shows what the
@@ -46,12 +49,17 @@ def mask(mmsi):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", default="marineflow-489815")
+    parser.add_argument("--date", help="data day to show (YYYY-MM-DD); default: the Silver day with most positions")
     args = parser.parse_args()
     run = make_runner(args.project)
-    silver = f"`{args.project}.marineflow_silver.vessel_positions_clean`"
+    table = f"`{args.project}.marineflow_silver.vessel_positions_clean`"
     gold = f"`{args.project}.marineflow_gold"
+    day = args.date or run(f"SELECT CAST(partition_date AS STRING) d FROM {table} GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")[0]["d"]
+    datetime.date.fromisoformat(day)                     # refuse anything that is not a date before it reaches SQL
+    # Silver is read for one day; the subquery keeps the partition filter on every query below
+    silver = f"(SELECT * FROM {table} WHERE partition_date = DATE '{day}')"
 
-    data = {"generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
+    data = {"generated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "day": day}
 
     data["silver"] = num(run(f"""
         SELECT COUNT(*) positions, COUNT(DISTINCT mmsi) vessels, COUNT(DISTINCT flag_country) flags,
@@ -62,23 +70,29 @@ def main():
     data["gold"] = num(run(f"""
         SELECT COUNT(*) vessel_days, ROUND(SUM(estimated_distance_km)) km, SUM(sharp_turns) sharp_turns,
                SUM(sudden_speed_changes) sudden_changes
-        FROM {gold}.vessel_activity_summary`"""), "vessel_days", "km", "sharp_turns", "sudden_changes")[0]
+        FROM {gold}.vessel_activity_summary` WHERE date_day = '{day}'"""), "vessel_days", "km", "sharp_turns", "sudden_changes")[0]
 
     data["rows"] = {row["t"]: int(row["n"]) for row in run(f"""
-        SELECT 'port_traffic' t, COUNT(*) n FROM {gold}.port_traffic` UNION ALL
-        SELECT 'vessel_activity_summary', COUNT(*) FROM {gold}.vessel_activity_summary` UNION ALL
-        SELECT 'vessel_dark_events', COUNT(*) FROM {gold}.vessel_dark_events` UNION ALL
-        SELECT 'vessel_erratic_course', COUNT(*) FROM {gold}.vessel_erratic_course` UNION ALL
-        SELECT 'vessel_loitering', COUNT(*) FROM {gold}.vessel_loitering` UNION ALL
-        SELECT 'vessel_risk_score', COUNT(*) FROM {gold}.vessel_risk_score` UNION ALL
-        SELECT 'vessel_speed_anomalies', COUNT(*) FROM {gold}.vessel_speed_anomalies`""")}
+        SELECT 'port_traffic' t, COUNT(*) n FROM {gold}.port_traffic` WHERE date_day = '{day}' UNION ALL
+        SELECT 'vessel_activity_summary', COUNT(*) FROM {gold}.vessel_activity_summary` WHERE date_day = '{day}' UNION ALL
+        SELECT 'vessel_dark_events', COUNT(*) FROM {gold}.vessel_dark_events` WHERE event_date = '{day}' UNION ALL
+        SELECT 'vessel_erratic_course', COUNT(*) FROM {gold}.vessel_erratic_course` WHERE date_day = '{day}' UNION ALL
+        SELECT 'vessel_loitering', COUNT(*) FROM {gold}.vessel_loitering` WHERE event_date = '{day}' UNION ALL
+        SELECT 'vessel_risk_score', COUNT(*) FROM {gold}.vessel_risk_score` WHERE score_date = '{day}' UNION ALL
+        SELECT 'vessel_speed_anomalies', COUNT(*) FROM {gold}.vessel_speed_anomalies` WHERE event_date = '{day}'""")}
+
+    # data quality of the day, as dq_daily_metrics measured it
+    data["dq"] = num(run(f"""
+        SELECT bronze_rows, silver_rows, duplicates_removed, rejected_positions
+        FROM {gold}.dq_daily_metrics` WHERE metric_date = '{day}'"""),
+        "bronze_rows", "silver_rows", "duplicates_removed", "rejected_positions")[0]
 
     data["flags"] = num(run(f"""
         SELECT flag_country k, COUNT(DISTINCT mmsi) n FROM {silver}
         WHERE flag_country IS NOT NULL GROUP BY 1 ORDER BY 2 DESC LIMIT 10"""), "n")
     data["regions"] = num(run(f"SELECT ocean_region k, COUNT(*) n FROM {silver} GROUP BY 1 ORDER BY 2 DESC"), "n")
     data["types"] = num(run(f"""
-        SELECT vessel_type k, COUNT(*) n FROM {gold}.vessel_activity_summary`
+        SELECT vessel_type k, COUNT(*) n FROM {gold}.vessel_activity_summary` WHERE date_day = '{day}'
         GROUP BY 1 ORDER BY 2 DESC LIMIT 8"""), "n")
     # five-minute buckets (the key keeps its old name, "minutes")
     data["minutes"] = num(run(f"""
@@ -91,35 +105,33 @@ def main():
     data["ports"] = num(run(f"""
         SELECT port_name, port_country, unique_vessels, total_position_reports, cargo_vessels, tanker_vessels,
                passenger_vessels, ROUND(avg_speed_in_port, 1) avg_speed
-        FROM {gold}.port_traffic` ORDER BY total_position_reports DESC LIMIT 8"""),
+        FROM {gold}.port_traffic` WHERE date_day = '{day}' ORDER BY total_position_reports DESC LIMIT 8"""),
         "unique_vessels", "total_position_reports", "cargo_vessels", "tanker_vessels", "passenger_vessels", "avg_speed")
 
+    # the score of each vessel on the snapshot day (one row per vessel and data day)
+    scores = f"(SELECT * FROM {gold}.vessel_risk_score` WHERE score_date = '{day}')"
     top = num(run(f"""
-        SELECT mmsi, flag_country, vessel_type_normalized t, dark_events_30d dark,
-               speed_anomalies_30d speed, spoofing_signals_30d spoof, loiter_events_30d loiter, risk_score
-        FROM {gold}.vessel_risk_score` ORDER BY risk_score DESC, mmsi LIMIT 8"""),
-        "dark", "speed", "spoof", "loiter", "risk_score")
+        SELECT mmsi, flag_country, vessel_type_normalized t, dark_events_30d dark, speed_anomalies_30d speed,
+               speed_mismatches_30d mismatch, loiter_events_30d loiter, risk_points points, risk_score
+        FROM {scores} ORDER BY risk_points DESC, mmsi LIMIT 8"""),
+        "dark", "speed", "mismatch", "loiter", "points", "risk_score")
     for row in top:
         row["mmsi"] = mask(row["mmsi"])
     data["top_risk"] = top
-    data["risk_distribution"] = num(run(f"SELECT risk_score k, COUNT(*) n FROM {gold}.vessel_risk_score` GROUP BY 1 ORDER BY 1"), "k", "n")
+    data["risk_distribution"] = num(run(f"SELECT risk_score k, COUNT(*) n FROM {scores} GROUP BY 1 ORDER BY 1"), "k", "n")
 
-    data["anomaly_buckets"] = num(run(f"""
-        SELECT CASE WHEN calculated_speed_knots < 35 THEN '14-35 kn'
-                    WHEN calculated_speed_knots < 100 THEN '35-100 kn'
-                    WHEN calculated_speed_knots < 1000 THEN '100-1,000 kn'
-                    ELSE 'over 1,000 kn' END k, COUNT(*) n, MIN(calculated_speed_knots) lo
-        FROM {gold}.vessel_speed_anomalies` GROUP BY 1 ORDER BY lo"""), "n")
-    data["anomaly_total"] = int(run(f"SELECT COUNT(*) n FROM {gold}.vessel_speed_anomalies`")[0]["n"])
+    anomalies = f"(SELECT * FROM {gold}.vessel_speed_anomalies` WHERE event_date = '{day}')"
+    data["anomaly_buckets"] = num(run(f"SELECT anomaly_type k, COUNT(*) n FROM {anomalies} GROUP BY 1 ORDER BY 2 DESC"), "n")
+    data["anomaly_total"] = int(run(f"SELECT COUNT(*) n FROM {anomalies}")[0]["n"])
 
-    # The case file: the fastest "impossible speed" and the two positions that produced it.
+    # The case file: the fastest position jump (bad data, kept out of the risk score) and its two positions.
     worst = run(f"""
-        SELECT mmsi, CAST(event_timestamp AS STRING) ts, calculated_speed_knots
-        FROM {gold}.vessel_speed_anomalies` ORDER BY calculated_speed_knots DESC LIMIT 1""")[0]
+        SELECT mmsi, CAST(event_timestamp AS STRING) ts, calculated_speed_knots, seconds_since_prev
+        FROM {anomalies} WHERE anomaly_type = 'POSITION_JUMP' ORDER BY calculated_speed_knots DESC LIMIT 1""")[0]
     pair = run(f"""
         SELECT CAST(event_timestamp AS STRING) ts, latitude, longitude, speed_over_ground sog, navigational_status status
         FROM {silver} WHERE mmsi = '{worst['mmsi']}'
-          AND event_timestamp BETWEEN TIMESTAMP_SUB(TIMESTAMP '{worst['ts']}', INTERVAL 60 SECOND) AND TIMESTAMP '{worst['ts']}'
+          AND event_timestamp BETWEEN TIMESTAMP_SUB(TIMESTAMP '{worst['ts']}', INTERVAL {int(float(worst['seconds_since_prev'])) + 1} SECOND) AND TIMESTAMP '{worst['ts']}'
         ORDER BY event_timestamp DESC LIMIT 2""")
     data["case"] = {"mmsi": mask(worst["mmsi"]), "speed_knots": round(float(worst["calculated_speed_knots"])),
                     "positions": [{"ts": p["ts"], "lat": round(float(p["latitude"]), 3), "lon": round(float(p["longitude"]), 3),
