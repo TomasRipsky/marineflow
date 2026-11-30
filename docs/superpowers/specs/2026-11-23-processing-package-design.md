@@ -1,6 +1,7 @@
 # Processing redesign: one package, one process per stream, clear layers
 
-Status: design, awaiting the owner's approval. Date: 2026-11-23.
+Status: **implemented (2026-11-30)**; see section 11, "Outcome". Date: 2026-11-23. Sections 1-9 describe the plan as it was
+approved; where the outcome differs, section 11 wins. Paths to the old jobs, `jobs.sh` and the fallback are history.
 
 ## 1. Intent
 
@@ -197,7 +198,11 @@ OOM, a crash or a bad batch in one stream stops only that stream. What changes i
   for a host that is short of memory. That choice is made in deployment, not in code. Default and documented:
   one stream per process.
 
-### 5.5 Switching over and back: reuse the checkpoints
+### 5.5 Switching over and back: reuse the checkpoints (historical)
+
+> Historical. The switch-over happened; the old jobs were then deleted, so there is no rollback path (they would
+> write Parquet into the Delta tables). Silver and hot alerts ended up on new checkpoints (`silver_*_v2`,
+> `hot_alerts_v2`) because their output and state changed; see section 11.
 
 Each new stream points at **the same checkpoint location and the same Kafka subscription** as its old
 job:
@@ -288,6 +293,9 @@ not part of this block.
   updated as usual.
 
 ## 6. Delivery blocks and gates
+
+> Blocks 0-4 are done. The G4 rollback drill became moot once Delta replaced Parquet (section 10) and block 4 removed
+> the old jobs.
 
 | Block | Content | Done when |
 |---|---|---|
@@ -455,3 +463,30 @@ reads more metadata than data. The hand-written compaction (`compact_silver.py`)
   - Table and dataset names do not change, so dbt is untouched apart from what the tests prove.
 - **D5 Image.** The Kafka and Delta jars are baked into `marineflow-spark` at build time (no `--packages`
   download on every container start), and `delta-spark==3.2.0` is added to the image and dev requirements.
+
+## 11. Outcome (2026-11-30)
+
+Implemented on `integration/redesign`; measured findings are in the commit messages.
+
+- **Runtime.** One container per stream plus `lake-maintenance`, all started by `docker compose up -d` (no profile).
+  `init: true` makes the JVM a child of tini, so a crash ends the container and Docker restarts that stream alone
+  (checked by killing the `bronze_metadata` JVM: it resumed from its checkpoint, the others did not restart).
+  Graceful stop through `scripts/streams.sh stop`. Every stream `local[2]` (`local[1]` made the metadata streams
+  take 25-45 s per 30 s batch); the six containers use about 6 GiB.
+- **Lake.** Delta Lake as in section 10, with two changes found live: optimized writes and auto compaction are
+  **off** in the streams (they added 20-50 s to every 30 s batch and Silver fell behind), and each batch writes
+  one file per partition (`coalesce(1)`, `spark.sql.shuffle.partitions=8`; with the default 200, every batch wrote
+  200 files). Hourly OPTIMIZE and daily VACUUM (168 h) in `lake-maintenance` keep file sizes in check.
+  `txnAppId` includes a hash of the checkpoint location, so a recreated checkpoint cannot have its batches skipped.
+- **Warehouse.** Six `DELTA_LAKE` BigLake tables through the connection `marineflow-lake`. The in-place format change
+  failed (provider 5.45.2 sends the stored schema) and needed `terraform apply -replace`. On an empty lake
+  `run.py init` must run before `terraform apply`: BigQuery cannot create a BigLake table without a Delta log.
+- **Duplicates.** Silver duplicates went from 981 to 0 (exactly-once Delta appends + staging dedupe); Bronze -> Kafka
+  stays at-least-once (`docs/plans/at-least-once-duplicates.md`).
+- **dbt.** Per-target datasets (prod real, others prefixed), intermediate models `int_ingestion_hours`,
+  `int_vessel_last_ping_daily`, `int_position_steps` (AIS gaps only over hours the pipeline observed), detectors and
+  thresholds as vars equal to `reference/detection.py`, data-quality controls, staging nulls `implausible_sog`.
+- **Cleanup.** Old jobs, services, `jobs.sh`, compaction script and their tests removed
+  (`docs/plans/legacy-cleanup.md` lists the owner-side leftovers).
+- **Still open.** A multi-day run (30-day risk window, erratic course over weeks, first effective VACUUM),
+  hot-path threshold tuning on live data, a real port catalogue, AIS Class B messages.
