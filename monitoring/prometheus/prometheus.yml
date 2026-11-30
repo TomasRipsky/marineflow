@@ -8,11 +8,7 @@
 # Prometheus reaches each container directly by its Compose service name.
 # The streaming rate/latency series only exist for jobs started with
 # --conf spark.sql.streaming.metricsEnabled=true.
-#
-# Two layouts are scraped side by side until the old one is removed:
-#   spark-*   the old jobs (sleep infinity containers; the old hot alerts job has no target)
-#   stream-*  the new streams (compose profile "streams"), same job_role / entity labels
-# Whichever layout is stopped shows down.
+# One job per stream (stream-*); lake-maintenance has no target.
 # =============================================================================
 
 global:
@@ -23,30 +19,6 @@ global:
     environment: "dev"
 
 scrape_configs:
-  - job_name: "spark-bronze-positions"
-    metrics_path: "/metrics/prometheus/"
-    static_configs:
-      - targets: ["spark-bronze:4040"]
-        labels: { job_role: "bronze", entity: "positions" }
-
-  - job_name: "spark-bronze-metadata"
-    metrics_path: "/metrics/prometheus/"
-    static_configs:
-      - targets: ["spark-bronze-metadata:4040"]
-        labels: { job_role: "bronze", entity: "metadata" }
-
-  - job_name: "spark-silver-positions"
-    metrics_path: "/metrics/prometheus/"
-    static_configs:
-      - targets: ["spark-silver-positions:4040"]
-        labels: { job_role: "silver", entity: "positions" }
-
-  - job_name: "spark-silver-metadata"
-    metrics_path: "/metrics/prometheus/"
-    static_configs:
-      - targets: ["spark-silver-metadata:4040"]
-        labels: { job_role: "silver", entity: "metadata" }
-
   - job_name: "stream-bronze-positions"
     metrics_path: "/metrics/prometheus/"
     static_configs:

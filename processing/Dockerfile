@@ -4,15 +4,15 @@
 #
 # Bakes the Python deps and the Kafka and Delta Lake jars into the image at build
 # time, so no container installs or downloads anything when it starts.
-# Shared by every spark-* and stream-* service in docker-compose.yml.
+# Shared by every stream-* service and lake-maintenance in docker-compose.yml.
 # The base image runs Python 3.8, which caps the pandas/numpy versions pinned in
-# spark_streaming/requirements.txt.
+# requirements.txt.
 # =============================================================================
 FROM apache/spark:3.5.0
 
 USER root
 
-COPY spark_streaming/requirements.txt /tmp/requirements.txt
+COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 # Resolve the packages and their transitive jars once with Spark's own Ivy, then copy into /opt/spark/jars (on

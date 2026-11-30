@@ -1,7 +1,7 @@
 """Every environment variable the streams read, read once into frozen dataclasses.
 
-Names and defaults are those of the old jobs in processing/spark_streaming/, so an existing
-environment needs no change. CHECKPOINT_ROOT and OUTPUT_ROOT are new: they redirect checkpoints and
+Names and defaults are kept from the first version of the pipeline, so an existing .env works
+unchanged. CHECKPOINT_ROOT and OUTPUT_ROOT are new: they redirect checkpoints and
 outputs (default gs://<GCS_BUCKET>/checkpoints and gs://<GCS_BUCKET>), for example to local
 scratch folders when a stream is tested against copies of the real checkpoints.
 """
@@ -123,8 +123,8 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
 
 LAKE_MAINTENANCE = "lake_maintenance"
 
-# Variables each stream (and the lake maintenance of run.py maintain/init) needs, as the old jobs
-# required them. GCS_BUCKET is not needed when both roots are overridden.
+# Variables each stream (and the lake maintenance of run.py maintain/init) needs.
+# GCS_BUCKET is not needed when both roots are overridden.
 REQUIRED: Dict[str, Sequence[str]] = {
     "bronze_positions": ("GCS_BUCKET",),
     "bronze_metadata": ("GCS_BUCKET",),

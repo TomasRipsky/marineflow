@@ -152,7 +152,7 @@
     {
       "type": "stat",
       "title": "Spark jobs up",
-      "description": "Streams with a live driver, old jobs and new streams alike. The old Hot Alerts job has no scrape target, so the old layout tops out at 4.",
+      "description": "Streams with a live driver, out of the five.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -170,7 +170,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(count by (job_role, entity) (up{job=~\"spark-.*|stream-.*\"} == 1))",
+          "expr": "count(up{job=~\"stream-.*\"} == 1)",
           "legendFormat": "",
           "editorMode": "code",
           "instant": false,
@@ -980,7 +980,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "up{job=~\"spark-.*|stream-.*|kafka-exporter\"}",
+          "expr": "up{job=~\"stream-.*|kafka-exporter\"}",
           "legendFormat": "{{job}}",
           "editorMode": "code",
           "instant": false,
