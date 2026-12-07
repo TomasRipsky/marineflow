@@ -160,7 +160,7 @@
   <g class="ops"><rect class="box" x="40" y="608" width="270" height="70" rx="9"/>
     <text class="h c" x="175" y="636">Prometheus + Grafana</text><text class="s c" x="175" y="656">per-stream Spark metrics · Kafka</text></g>
   <g class="ops"><rect class="box" x="335" y="608" width="290" height="70" rx="9"/>
-    <text class="h c" x="480" y="636">262 unit tests + 1 Spark smoke test</text><text class="s c" x="480" y="656">real Spark · Delta · wiring · numbers</text></g>
+    <text class="h c" x="480" y="636">266 unit tests + 1 Spark smoke test</text><text class="s c" x="480" y="656">real Spark · Delta · wiring · numbers</text></g>
   <g class="ops"><rect class="box" x="650" y="608" width="240" height="70" rx="9"/>
     <text class="h c" x="770" y="636">GitHub Actions CI</text><text class="s c" x="770" y="656">compile · tests · dbt parse</text></g>
   <g class="ops"><rect class="box" x="915" y="608" width="245" height="70" rx="9"/>

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from helpers import FakeState
-from marineflow.reference.detection import AIS_GAP_MINUTES
+from marineflow.reference.detection import AIS_GAP_MINUTES, HOT_ALERT_COOLDOWN_MINUTES
 from marineflow.transforms.hot import alerts
 
 MMSI = "224000001"
@@ -49,15 +49,49 @@ def test_reported_sog_jump_the_track_does_not_confirm_raises_nothing():
     assert raised == []
 
 
-def test_sudden_speed_change_confirmed_by_the_track():
-    # 2.5 nm in 30 min (5 kn), then 10 nm in 30 min (20 kn), and the reported SOG follows.
-    raised, _ = run([(0, 10.0, 10.0, 5.0), (1800, 10.0 + north_nm(2.5), 10.0, 5.0),
-                     (3600, 10.0 + north_nm(12.5), 10.0, 20.0)])
+def test_sudden_speed_change_confirmed_by_the_track_and_held_one_more_interval():
+    # 2.5 nm in 30 min (5 kn), then 10 nm in 30 min (20 kn) with the reported SOG following: a candidate.
+    # It is raised only once the next interval holds the new speed (another 10 nm in 30 min at 20 kn).
+    pings = [(0, 10.0, 10.0, 5.0), (1800, 10.0 + north_nm(2.5), 10.0, 5.0),
+             (3600, 10.0 + north_nm(12.5), 10.0, 20.0)]
+    raised, _ = run(pings)
+    assert raised == []
+    raised, _ = run(pings + [(5400, 10.0 + north_nm(22.5), 10.0, 20.0)])
     assert raised == ["SUDDEN_SPEED_CHANGE"]
 
 
+def test_speed_change_that_does_not_hold_raises_nothing():
+    # GPS noise on 30 s intervals: 0 m, then 400 m (26 kn), then back to 0 m, with a SOG glitch 2 -> 14 -> 2.
+    raised, _ = run([(0, 10.0, 10.0, 2.0), (30, 10.0, 10.0, 2.0), (60, 10.0 + north_nm(400 / 1852), 10.0, 14.0),
+                     (90, 10.0 + north_nm(400 / 1852), 10.0, 2.0)])
+    assert raised == []
+
+
+def test_position_jump_clears_a_pending_speed_change():
+    pings = [(0, 10.0, 10.0, 5.0), (1800, 10.0 + north_nm(2.5), 10.0, 5.0),
+             (3600, 10.0 + north_nm(12.5), 10.0, 20.0), (5400, 10.0 + north_nm(102.5), 10.0, 20.0)]
+    raised, state = run(pings)
+    assert raised == []
+    assert alerts.VesselState(*state.value).pending_sog is None
+
+
+def test_same_alert_type_is_rate_limited_per_vessel():
+    # 40 kn for an hour in 30 min steps: one OVER_SPEED_LIMIT, the second inside the cooldown is dropped.
+    steps = [(i * 1800, 10.0 + north_nm(20 * i), 10.0, 38.0) for i in range(3)]
+    raised, _ = run(steps)
+    assert HOT_ALERT_COOLDOWN_MINUTES * 60 > 1800
+    assert raised == ["OVER_SPEED_LIMIT"]
+
+
+def test_same_alert_type_is_raised_again_after_the_cooldown():
+    gap = HOT_ALERT_COOLDOWN_MINUTES * 60
+    raised, _ = run([(0, 10.0, 10.0, 38.0), (gap, 10.0 + north_nm(40 * gap / 3600), 10.0, 38.0),
+                     (2 * gap, 10.0 + north_nm(80 * gap / 3600), 10.0, 38.0)])
+    assert raised == ["OVER_SPEED_LIMIT", "OVER_SPEED_LIMIT"]
+
+
 def test_jitter_below_the_minimum_distance_is_no_speed():
-    reference = alerts.VesselState(10.0, 10.0, 10.0, None, at(0))
+    reference = alerts.VesselState(10.0, 10.0, 10.0, None, at(0), None, None, None, None)
     jitter = alerts.compare(reference, 10.0 + north_nm(50 / 1852), 10.0, 10.0, 30)
     moved = alerts.compare(reference, 10.0 + north_nm(150 / 1852), 10.0, 10.0, 30)
     assert jitter.calc_speed == 0.0

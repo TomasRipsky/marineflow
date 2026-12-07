@@ -59,8 +59,8 @@ The hot alerts checkpoint (per-vessel state) and the maintenance state file are 
 
 ```bash
 docker compose rm -f stream-hot-alerts lake-maintenance
-docker volume ls | grep -E 'hot-alerts-checkpoint-v2|stream-run'
-docker volume rm marineflow_hot-alerts-checkpoint-v2 marineflow_stream-run
+docker volume ls | grep -E 'hot-alerts-checkpoint-v3|stream-run'
+docker volume rm marineflow_hot-alerts-checkpoint-v3 marineflow_stream-run
 ```
 
 Use the exact names `docker volume ls` prints if your project folder gives them another prefix.

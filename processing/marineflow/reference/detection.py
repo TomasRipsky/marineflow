@@ -23,3 +23,5 @@ SHARED_WITH_DBT = (
 
 # Hot path only: one global limit, because the hot path has no vessel type to look a limit up by.
 HOT_MAX_SPEED_KNOTS = 35.0
+# At most one alert of a type per vessel in this window (ping time); AIS_GAP is not rate-limited.
+HOT_ALERT_COOLDOWN_MINUTES = 60

@@ -10,7 +10,7 @@ Each stream is a Compose service whose command is the `spark-submit` of `process
 | `silver_positions` | `stream-silver-positions` / `marineflow-stream-silver-positions` | `local[2]`, 1g | `checkpoints/silver_positions_v2` |
 | `bronze_metadata` | `stream-bronze-metadata` / `marineflow-stream-bronze-metadata` | `local[2]`, 512m | `checkpoints/bronze_metadata` |
 | `silver_metadata` | `stream-silver-metadata` / `marineflow-stream-silver-metadata` | `local[2]`, 512m | `checkpoints/silver_metadata_v2` |
-| `hot_alerts` | `stream-hot-alerts` / `marineflow-stream-hot-alerts` | `local[2]`, 1g | `hot_alerts_v2` on the Docker volume `hot-alerts-checkpoint-v2` |
+| `hot_alerts` | `stream-hot-alerts` / `marineflow-stream-hot-alerts` | `local[2]`, 1g | `hot_alerts_v3` on the Docker volume `hot-alerts-checkpoint-v3` |
 | `lake_maintenance` | `lake-maintenance` / `marineflow-lake-maintenance` | `local[1]`, 1g | none: `run.py maintain` (hourly OPTIMIZE, daily VACUUM), last VACUUM in `lake_maintenance.state` on the `stream-run` volume |
 
 ```bash

@@ -23,7 +23,7 @@ x-stream-env: &stream-env
   SILVER_MAX_OFFSETS_PER_TRIGGER: ${SILVER_MAX_OFFSETS_PER_TRIGGER:-4000}
   BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER: ${BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
   METADATA_MAX_OFFSETS_PER_TRIGGER: ${METADATA_MAX_OFFSETS_PER_TRIGGER:-4000}
-  HOT_ALERTS_CHECKPOINT_DIR: /opt/spark/checkpoints/hot_alerts_v2
+  HOT_ALERTS_CHECKPOINT_DIR: /opt/spark/checkpoints/hot_alerts_v3
   PYTHONPATH: /opt/spark/processing
   STOP_MARKER_DIR: /opt/spark/run
 
@@ -41,7 +41,7 @@ x-stream: &stream
     - ./processing/spark-conf/log4j2.properties:/opt/spark/conf/log4j2.properties:ro
     - ./processing/spark-conf/metrics.properties:/opt/spark/conf/metrics.properties:ro
     - ${ADC_PATH:-~/.config/gcloud/application_default_credentials.json}:/tmp/adc.json:ro
-    - hot-alerts-checkpoint-v2:/opt/spark/checkpoints/hot_alerts_v2
+    - hot-alerts-checkpoint-v3:/opt/spark/checkpoints/hot_alerts_v3
     - stream-run:/opt/spark/run
   networks:
     - marineflow-net
@@ -365,7 +365,7 @@ volumes:
   grafana-data:
   airflow-logs:
   kafka-data:
-  hot-alerts-checkpoint-v2:
+  hot-alerts-checkpoint-v3:
   stream-run:
 
 # =============================================================================
