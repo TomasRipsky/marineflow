@@ -31,14 +31,20 @@ days of events could saturate again (then a bounded transform such as `100 * (1 
 
 ## 2. Hot-path alerts are noisy (live run 2026-11-30: 148 SUDDEN_SPEED_CHANGE vs 5 others in 15 min)
 
-**Code done 2026-12-07, live run pending.** Cause: the track confirmation compared calculated speeds over intervals as
+**Done 2026-12-07.** Cause: the track confirmation compared calculated speeds over intervals as
 short as 30 s, where 100-200 m of GPS noise moves the calculated speed by 6-13 kn, so a SOG glitch plus noise passed.
 Fix in `transforms/hot/alerts.py`: a confirmed change is a candidate held in state and raised only if the next measured
 interval holds it (SOG within 10 kn of the new value, calculated speed still 10 kn from the speed before); a position
 jump drops it. Every speed alert type is rate-limited per vessel by `HOT_ALERT_COOLDOWN_MINUTES` (60, ping time). The
 state gained four fields, so the checkpoint moved to `hot_alerts_v3` (volume `hot-alerts-checkpoint-v3`; the v2
 volume is in `legacy-cleanup.md`). Verified: unit tests (noise, hold, jump, cooldown), the smoke test in the image.
-**Still to prove:** a 20-30 min live run with the stop armed and the alerts-by-type panel against the 148/5 baseline.
+Live run 2026-12-07 13:23-13:51 UTC (83,401 positions in `vessel-positions-bronze`), replayed offline through the
+old and the new `process_vessel` (one ping per call): SUDDEN_SPEED_CHANGE 110 -> 48 (-56%), OVER_SPEED_LIMIT 6 -> 4,
+SPEED_MISMATCH 2 -> 2. The 48 left are 48 different vessels and mostly real (calculated speed agrees with the new SOG:
+fast craft at 25-33 kn, stops from 18-28 kn). The live topic itself is not a fair count: with a new checkpoint and
+`KAFKA_STARTING_OFFSETS=earliest` the v3 stream replayed the topic's whole retention first (222 SUDDEN_SPEED_CHANGE
+in 28 min, one per vessel, most from older data). Any future checkpoint change of `hot_alerts` does the same; set
+`KAFKA_STARTING_OFFSETS=latest` for that first start if a replay of old alerts is unwanted.
 
 Code: `processing/marineflow/transforms/hot/alerts.py`, thresholds in `processing/marineflow/reference/detection.py`
 (the shared block must stay equal to the dbt vars; a test enforces it). The hot path compares each ping with one
