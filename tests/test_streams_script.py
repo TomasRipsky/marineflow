@@ -125,12 +125,12 @@ class StreamServicesTest(unittest.TestCase):
             with self.subTest(stream=name):
                 self.assertNotIn("--packages", command(name))
 
-    def test_hot_alerts_gets_no_gcs_jars_and_its_v2_checkpoint(self):
+    def test_hot_alerts_gets_no_gcs_jars_and_its_v3_checkpoint(self):
         hot = command("hot_alerts")
         self.assertNotIn("gcs-connector", hot)
         self.assertIn("spark.sql.streaming.metricsEnabled=true", hot)
         checkpoint = service("hot_alerts")["environment"]["HOT_ALERTS_CHECKPOINT_DIR"]
-        self.assertTrue(checkpoint.endswith("/hot_alerts_v2"))
+        self.assertTrue(checkpoint.endswith("/hot_alerts_v3"))
         self.assertTrue(any(v.endswith(":" + checkpoint) for v in service("hot_alerts")["volumes"]))
 
     def test_every_stream_gets_the_micro_batch_caps(self):

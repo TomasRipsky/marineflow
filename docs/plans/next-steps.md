@@ -31,6 +31,15 @@ days of events could saturate again (then a bounded transform such as `100 * (1 
 
 ## 2. Hot-path alerts are noisy (live run 2026-11-30: 148 SUDDEN_SPEED_CHANGE vs 5 others in 15 min)
 
+**Code done 2026-12-07, live run pending.** Cause: the track confirmation compared calculated speeds over intervals as
+short as 30 s, where 100-200 m of GPS noise moves the calculated speed by 6-13 kn, so a SOG glitch plus noise passed.
+Fix in `transforms/hot/alerts.py`: a confirmed change is a candidate held in state and raised only if the next measured
+interval holds it (SOG within 10 kn of the new value, calculated speed still 10 kn from the speed before); a position
+jump drops it. Every speed alert type is rate-limited per vessel by `HOT_ALERT_COOLDOWN_MINUTES` (60, ping time). The
+state gained four fields, so the checkpoint moved to `hot_alerts_v3` (volume `hot-alerts-checkpoint-v3`; the v2
+volume is in `legacy-cleanup.md`). Verified: unit tests (noise, hold, jump, cooldown), the smoke test in the image.
+**Still to prove:** a 20-30 min live run with the stop armed and the alerts-by-type panel against the 148/5 baseline.
+
 Code: `processing/marineflow/transforms/hot/alerts.py`, thresholds in `processing/marineflow/reference/detection.py`
 (the shared block must stay equal to the dbt vars; a test enforces it). The hot path compares each ping with one
 reference ping and uses a single 35 kn limit (no vessel type in the stream). Ideas, in order: require the speed change

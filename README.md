@@ -24,7 +24,7 @@
 | **Lake** | Bronze, Silver and two reject tables in Delta Lake on GCS; exactly-once appends; hourly OPTIMIZE, daily VACUUM; read by BigQuery as BigLake tables |
 | **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **68 data tests**, unit tests, enforced contracts |
 | **Orchestration** | 1 Airflow DAG, hourly, 11 tasks |
-| **Quality** | **262 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
+| **Quality** | **266 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
 | **Infrastructure** | Terraform (IAM, GCS, BigQuery and its lake connection), 15 Docker Compose services |
 | **Reference data** | 291 MID codes → 228 flag states (the full ITU table) · 79 AIS ship-type codes → 11 categories · 13 navigation statuses · 15 port zones · 11 ocean boxes → 7 regions |
 
@@ -115,8 +115,10 @@ Each vessel keeps one reference ping in its state. A new ping is compared with i
 |---|---|
 | `SPEED_MISMATCH` | Calculated speed above 35 kn and the reported SOG disagrees by at least 10 kn |
 | `OVER_SPEED_LIMIT` | Calculated speed above 35 kn, consistent with the reported SOG |
-| `SUDDEN_SPEED_CHANGE` | Reported SOG changed by 10 kn or more and the track confirms it (an unconfirmed jump is a transponder error) |
+| `SUDDEN_SPEED_CHANGE` | Reported SOG changed by 10 kn or more, the track confirms it (an unconfirmed jump is a transponder error), and the next measured interval holds the new speed |
 | `AIS_GAP` | No ping for 120 minutes, raised by the state timeout without waiting for the vessel to reappear |
+
+A vessel raises each speed alert type at most once per 60 minutes (ping time). Before the hold and the cooldown, a 15-minute live run raised 148 `SUDDEN_SPEED_CHANGE` against 5 other alerts: over 30 s intervals, 100-200 m of GPS noise moves the calculated speed by 6-13 kn and "confirmed" SOG glitches.
 
 The thresholds shared with dbt live in `processing/marineflow/reference/detection.py` and in the dbt vars; a test keeps them equal.
 
@@ -234,7 +236,7 @@ cd ingestion/ais_producer && python main.py
 
 | Check | What it covers | Where |
 |---|---|---|
-| **262 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
+| **266 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
 | **1 Spark smoke test** (`tests/smoke/`) | The package in the project image: every transform, a backfill into Delta, `maintain --once` | Local, in the Spark image |
 | **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **68 data tests** after every hourly run | CI, Airflow |
 

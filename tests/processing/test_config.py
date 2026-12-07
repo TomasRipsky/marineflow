@@ -32,7 +32,7 @@ def test_checkpoints_c1():
     assert cp.bronze_metadata == "gs://bucket/checkpoints/bronze_metadata"
     assert cp.silver_positions == "gs://bucket/checkpoints/silver_positions_v2"
     assert cp.silver_metadata == "gs://bucket/checkpoints/silver_metadata_v2"
-    assert cp.hot_alerts == "/opt/spark/checkpoints/hot_alerts_v2"
+    assert cp.hot_alerts == "/opt/spark/checkpoints/hot_alerts_v3"
 
 
 def test_rejected_paths():

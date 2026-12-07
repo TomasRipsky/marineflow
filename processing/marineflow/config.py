@@ -116,7 +116,7 @@ def load(env: Optional[Mapping[str, str]] = None) -> Config:
             bronze_metadata=checkpoints + "/bronze_metadata",
             silver_positions=checkpoints + "/silver_positions_v2",
             silver_metadata=checkpoints + "/silver_metadata_v2",
-            hot_alerts=get("HOT_ALERTS_CHECKPOINT_DIR", "/opt/spark/checkpoints/hot_alerts_v2"),
+            hot_alerts=get("HOT_ALERTS_CHECKPOINT_DIR", "/opt/spark/checkpoints/hot_alerts_v3"),
         ),
     )
 

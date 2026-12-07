@@ -62,7 +62,7 @@ first (`scripts/streams.sh stop ...`); for `init`, every writer.
 | Master | `local[2]` for every stream, `local[1]` for maintenance | `local[1]` made the metadata streams take 25-45 s per 30 s batch |
 | Driver memory | 1g (positions, hot alerts, maintenance), 512m (metadata) | measured about 6 GiB for all six containers |
 | Trigger | 30 s, `maxOffsetsPerTrigger` 4000 (`*_MAX_OFFSETS_PER_TRIGGER`) | cap = value / 30 msg/s, above the ~95 msg/s feed |
-| Checkpoints | `checkpoints/bronze_positions_kafka`, `bronze_metadata`, `silver_positions_v2`, `silver_metadata_v2`; hot alerts on the volume `hot-alerts-checkpoint-v2` | Silver and hot alerts got new paths when their source and state changed |
+| Checkpoints | `checkpoints/bronze_positions_kafka`, `bronze_metadata`, `silver_positions_v2`, `silver_metadata_v2`; hot alerts on the volume `hot-alerts-checkpoint-v3` | Silver and hot alerts got new paths when their source and state changed |
 
 ### Environment (`config.py`)
 
@@ -75,7 +75,7 @@ first (`scripts/streams.sh stop ...`); for `init`, every writer.
 | `KAFKA_STARTING_OFFSETS` | `earliest` | only for a new checkpoint |
 | `KAFKA_TOPIC_POSITIONS`, `_METADATA`, `_POSITIONS_BRONZE`, `_METADATA_BRONZE`, `_ALERTS` | `vessel-positions`, ... | |
 | `BRONZE_MAX_OFFSETS_PER_TRIGGER`, `BRONZE_METADATA_MAX_OFFSETS_PER_TRIGGER`, `SILVER_MAX_OFFSETS_PER_TRIGGER`, `METADATA_MAX_OFFSETS_PER_TRIGGER` | 4000 | hot alerts reads without a cap |
-| `HOT_ALERTS_CHECKPOINT_DIR` | `/opt/spark/checkpoints/hot_alerts_v2` | |
+| `HOT_ALERTS_CHECKPOINT_DIR` | `/opt/spark/checkpoints/hot_alerts_v3` | |
 | `PIPELINE_VERSION` | `dev` (Compose: `0.1.0`) | lineage column |
 | `SPARK_MASTER` | `local[*]` (Compose sets it per service) | |
 | `STOP_MARKER_DIR` | `/opt/spark/run` | stop markers, maintenance state |

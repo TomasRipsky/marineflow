@@ -69,3 +69,4 @@ the open items are closed.
 - [x] `git grep -nE "spark_streaming|jobs\.sh|marineflow-spark-(bronze|silver|hot)|speed_change_rate|GPS_SPOOFING|spark-bigquery|BQ_DATASET_SILVER|nearest_port"` (only Spark's own metric names `*_spark_streaming_*` remain, in the Grafana queries)
   returns only intentional history (design doc, the plans in `docs/plans/`).
 - [x] All checks in `CONTRIBUTING.md` pass. (2026-11-30: 259 tests, dbt parse, terraform validate, compose config, dashboards check)
+- [ ] **Docker volume `marineflow_hot-alerts-checkpoint-v2`** (2026-12-07): replaced by `hot-alerts-checkpoint-v3` when the hot-path state gained the pending speed change and the alert cooldown. Remove on the owner's machine once the v3 stream runs: `docker volume rm marineflow_hot-alerts-checkpoint-v2`.
