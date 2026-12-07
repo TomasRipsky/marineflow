@@ -46,9 +46,9 @@
     <p class="eyebrow">Real-time monitoring · analytics · live AIS feed</p>
     <h1>Watch the world's ships <em>in real time</em>. Understand them <em>over time</em>.</h1>
     <p class="lede">MarineFlow ingests every ship position broadcast worldwide. A monitoring layer shows traffic, alerts and the health of the pipeline itself within seconds; an analytics layer keeps every position in a Delta Lake and turns it into hourly, tested vessel activity, port traffic, behaviour detectors and a daily risk score.</p>
-    <div class="scope" id="hero-scope" role="group" aria-label="Numbers shown">
+    <div class="scope" role="group" aria-label="Numbers shown">
       <button type="button" data-scope="day" aria-pressed="true">Latest day</button>
-      <button type="button" data-scope="total" aria-pressed="false">All runs</button>
+      <button type="button" data-scope="all" aria-pressed="false">All runs</button>
     </div>
     <div class="stats" id="hero-stats" aria-live="polite"></div>
     <p class="snapshot" id="snapshot-note"></p>
@@ -101,18 +101,22 @@
   <div class="wrap">
     <h2>The analytics layer</h2>
     <p class="sub">Real numbers, read from the project's BigQuery tables by <code>site/tools/refresh_data.py</code>. Vessels are shown without names and with the MMSI masked.</p>
+    <div class="scope" role="group" aria-label="Data shown in the charts">
+      <button type="button" data-scope="day" aria-pressed="true">Latest day</button>
+      <button type="button" data-scope="all" aria-pressed="false">All runs</button>
+    </div>
 
     <div class="grid2">
       <div class="panel wide">
         <h3>Traffic density <small>2° cells, Silver positions</small></h3>
         <canvas id="map" width="1440" height="560" role="img" aria-label="Heat map of ship positions around the world"></canvas>
-        <p class="note">No coastline is drawn: the ships draw it. In this snapshot the brightest cell is the Dutch coast around Rotterdam, followed by the German Bight and the Baltic approaches, Puget Sound, the Gulf of Athens and the US Gulf coast.</p>
+        <p class="note">No coastline is drawn: the ships draw it. The brightest cells are the busiest coasts the receivers cover, such as the North Sea around Rotterdam.</p>
       </div>
 
       <div class="panel">
-        <h3>Ingestion <small>positions per 5 minutes</small></h3>
+        <h3>Ingestion <small id="timeline-scope">positions per 5 minutes</small></h3>
         <div id="timeline" class="bars v"></div>
-        <p class="note">A continuous run of the live feed, about 5,000 positions a minute, with three gaps (29, 3 and 4 minutes) where the stack was restarted. Silver was later rebuilt from Bronze by the new package; the dbt coverage model knows those gaps were the pipeline's, not the ships'.</p>
+        <p class="note" id="timeline-note"></p>
       </div>
 
       <div class="panel">
@@ -121,7 +125,7 @@
       </div>
 
       <div class="panel">
-        <h3>Vessel types <small>gold activity summary</small></h3>
+        <h3>Vessel types <small>gold activity summary, each vessel's latest type</small></h3>
         <div id="types" class="bars h"></div>
         <p class="note" id="types-note">"Unknown" is not a pipeline failure. AIS sends a ship's position every few seconds but its identity, type included, in a separate static message every few minutes. A ship with no static message received in this window, or one that declares type 0 ("not available"), has no type. A later type 0 never erases a type the ship declared before.</p>
       </div>
@@ -138,14 +142,14 @@
       </div>
 
       <div class="panel wide">
-        <h3>Port traffic <small>gold, one day, positions within 5 km of a World Port Index port</small></h3>
+        <h3>Port traffic <small id="ports-scope"></small></h3>
         <div class="tablewrap"><table id="ports"></table></div>
       </div>
 
       <div class="panel wide">
-        <h3>Risk score <small>per vessel and data day over the trailing 30 days; here the window holds the hours of this run</small></h3>
+        <h3>Risk score <small id="risk-scope"></small></h3>
         <div class="tablewrap"><table id="risk"></table></div>
-        <p class="note">A documented heuristic, not an accusation: points per event (an AIS gap 5-15, a speed mismatch 15, a speed over the type's limit 5, a sudden speed change 2, a loitering session 3), capped at 100. Speed anomalies count once per episode: a fast run of twenty minutes is one event, not forty steps between pings. With that and speed limits calibrated on the data (pilot, rescue and patrol boats and fast ferries run 30-37 knots), no vessel reaches the cap on this day; before, 21 tied at 100.</p>
+        <p class="note">A documented heuristic, not an accusation: points per event (an AIS gap 5-15, a speed mismatch 15, a speed over the type's limit 5, a sudden speed change 2, a loitering session 3), capped at 100. Speed anomalies count once per episode: a fast run of twenty minutes is one event, not forty steps between pings. With that and speed limits calibrated on the data (pilot, rescue and patrol boats and fast ferries run 30-37 knots), the score spreads out instead of saturating; before that change, 21 vessels tied at 100 on 2026-10-02.</p>
       </div>
 
       <div class="panel wide">
@@ -159,9 +163,9 @@
 
 <section id="case" class="wrap">
   <h2>Case file: one identifier, two places at once</h2>
-  <p class="sub">The single fastest position jump in this run. Names are left out on purpose.</p>
+  <p class="sub" id="case-scope"></p>
   <div class="case">
-    <div class="casemap"><svg id="casemap" viewBox="0 0 600 320" role="img" aria-label="Two positions of the same identifier, one in California and one in Florida, seconds apart"></svg></div>
+    <div class="casemap"><svg id="casemap" viewBox="0 0 600 320" role="img" aria-label="Two positions of the same identifier, far apart, seconds apart"></svg></div>
     <div class="casetext" id="casetext"></div>
   </div>
 </section>
@@ -231,7 +235,7 @@
 <section id="quality" class="wrap">
   <h2>Quality</h2>
   <div class="counters big">
-    <div><b data-fact="unit_tests">280</b><span>unit tests</span></div>
+    <div><b data-fact="unit_tests">281</b><span>unit tests</span></div>
     <div><b data-fact="smoke_tests">1</b><span>Spark smoke test</span></div>
     <div><b data-fact="dbt_tests">76</b><span>dbt data tests</span></div>
     <div><b>CI</b><span>on every push</span></div>

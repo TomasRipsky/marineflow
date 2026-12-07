@@ -71,7 +71,7 @@ p { margin: 0 0 1em; }
 .lede { font-size: 1.15rem; color: #c6dcea; max-width: 56ch; }
 /* a seven-digit number in a monospace face needs about 12rem: size the columns for it, let a column shrink (min-width: 0) and break rather than overflow */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1.2rem 1.6rem; margin: 2.2rem 0 1rem; max-width: 980px; }
-.scope { display: inline-flex; gap: 0; margin: 0 0 .9rem; border: 1px solid var(--cyan); border-radius: 999px; overflow: hidden; }
+.scope { display: flex; width: max-content; gap: 0; margin: 0 0 .9rem; border: 1px solid var(--cyan); border-radius: 999px; overflow: hidden; }
 .scope button { font: 500 .8rem/1 var(--mono); letter-spacing: .04em; padding: .45rem .95rem; border: 0; background: transparent; color: var(--mist); cursor: pointer; }
 .scope button[aria-pressed="true"] { background: var(--cyan); color: #04121c; }
 .scope button:focus-visible { outline: 2px solid var(--foam); outline-offset: -2px; }

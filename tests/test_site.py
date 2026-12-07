@@ -112,25 +112,38 @@ class FilesTest(unittest.TestCase):
 class DataTest(unittest.TestCase):
     """data.js is read from BigQuery by site/tools/refresh_data.py: it must stay consistent and anonymous."""
 
-    def test_the_numbers_agree_with_each_other(self):
+    def test_both_views_are_there(self):
         d = data()
-        self.assertEqual(sum(cell[2] for cell in d["grid"]), d["silver"]["positions"])
-        self.assertEqual(sum(m["n"] for m in d["minutes"]), d["silver"]["positions"])
-        self.assertEqual(sum(b["n"] for b in d["anomaly_buckets"]), d["anomaly_total"])
-        self.assertEqual(d["anomaly_total"], d["rows"]["vessel_speed_anomalies"])
-        self.assertEqual(d["gold"]["vessel_days"], d["rows"]["vessel_activity_summary"])
-        self.assertEqual(d["dq"]["silver_rows"], d["silver"]["positions"])
-        self.assertEqual({b["k"] for b in d["anomaly_buckets"]} - {"POSITION_JUMP", "SPEED_MISMATCH", "OVER_TYPE_LIMIT",
-                                                                    "SUDDEN_SPEED_CHANGE", "SOG_GLITCH"}, set())
+        self.assertEqual(set(d["scopes"]), {"day", "all"})
+        day, every = d["scopes"]["day"], d["scopes"]["all"]
+        self.assertEqual((day["from"], day["to"]), (d["day"], d["day"]))
+        self.assertLessEqual(every["from"], d["day"])
+        self.assertGreaterEqual(every["silver"]["positions"], day["silver"]["positions"])
+        self.assertGreaterEqual(every["silver"]["vessels"], day["silver"]["vessels"])
+
+    def test_the_numbers_agree_with_each_other(self):
+        for name, s in data()["scopes"].items():
+            with self.subTest(view=name):
+                self.assertEqual(sum(cell[2] for cell in s["grid"]), s["silver"]["positions"])
+                self.assertEqual(sum(m["n"] for m in s["minutes"]), s["silver"]["positions"])
+                self.assertEqual(sum(b["n"] for b in s["anomaly_buckets"]), s["anomaly_total"])
+                self.assertEqual(s["anomaly_total"], s["rows"]["vessel_speed_anomalies"])
+                self.assertEqual(s["gold"]["vessel_days"], s["rows"]["vessel_activity_summary"])
+                self.assertEqual({b["k"] for b in s["anomaly_buckets"]} - {"POSITION_JUMP", "SPEED_MISMATCH", "OVER_TYPE_LIMIT",
+                                                                            "SUDDEN_SPEED_CHANGE", "SOG_GLITCH"}, set())
+        day = data()["scopes"]["day"]
+        self.assertEqual(day["dq"]["silver_rows"], day["silver"]["positions"])
 
     def test_vessels_are_not_identifiable(self):
-        d = data()
         masked = re.compile(r"^\d{6}\*\*\*$")
-        for row in d["top_risk"]:
-            self.assertRegex(row["mmsi"], masked)
-            self.assertNotIn("vessel_name", row)
-        self.assertRegex(d["case"]["mmsi"], masked)
-        self.assertNotIn("name", d["case"])
+        for name, s in data()["scopes"].items():
+            with self.subTest(view=name):
+                for row in s["top_risk"]:
+                    self.assertRegex(row["mmsi"], masked)
+                    self.assertNotIn("vessel_name", row)
+                if s["case"]:
+                    self.assertRegex(s["case"]["mmsi"], masked)
+                    self.assertNotIn("name", s["case"])
         self.assertNotRegex((SITE / "assets/data.js").read_text(), r'"\d{9}"')
 
 
