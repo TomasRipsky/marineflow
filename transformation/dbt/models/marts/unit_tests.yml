@@ -247,3 +247,34 @@ unit_tests:
         - {mmsi: "211000001", score_date: "2026-10-02", risk_points: 150, risk_score: 100}
         - {mmsi: "211000003", score_date: "2026-10-02", risk_points: 18, risk_score: 18}
         - {mmsi: "211000005", score_date: "2026-10-02", risk_points: 10, risk_score: 10}
+
+  - name: dq_latency_counts_streamed_bronze_rows_only
+    description: >
+      Latency is Bronze ingestion_timestamp minus the AIS message time, not Silver's processing time (a backfill
+      stamps the backfill time). A row ingested more than latency_max_lag_hours after its message time was not
+      streamed and is left out; a day with only such rows has null latency.
+    model: dq_daily_metrics
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: source('silver', 'vessel_positions_clean')
+        rows:
+          - {partition_date: "2026-10-02", mmsi: "211000001", event_timestamp: "2026-10-02 10:00:00", processing_timestamp: "2026-11-29 10:00:00", dq_flags: []}
+          - {partition_date: "2026-10-03", mmsi: "211000001", event_timestamp: "2026-10-03 10:00:00", processing_timestamp: "2026-11-29 10:00:00", dq_flags: []}
+      - input: ref('stg_vessel_metadata')
+        rows:
+          - {mmsi: "211000001", vessel_type_normalized: cargo}
+      - input: source('bronze', 'vessel_positions_raw')
+        rows:
+          - {partition_date: "2026-10-02", time_utc: "2026-10-02 10:00:00", ingestion_timestamp: "2026-10-02 10:00:07"}
+          - {partition_date: "2026-10-02", time_utc: "2026-10-02 10:00:00", ingestion_timestamp: "2026-11-29 10:00:00"}
+          - {partition_date: "2026-10-03", time_utc: "2026-10-03 10:00:00", ingestion_timestamp: "2026-11-29 10:00:00"}
+      - input: source('bronze', 'vessel_positions_rejected')
+        rows: []
+      - input: source('bronze', 'vessel_metadata_rejected')
+        rows: []
+    expect:
+      rows:
+        - {metric_date: "2026-10-02", latency_p50_seconds: 7, latency_p99_seconds: 7, bronze_rows: 2}
+        - {metric_date: "2026-10-03", latency_p50_seconds: null, latency_p99_seconds: null, bronze_rows: 1}

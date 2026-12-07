@@ -37,7 +37,7 @@ sources:
             description: "Data quality flags: null_island, invalid_mmsi, implausible_sog, unknown_flag. Rows are kept."
 
       - name: vessel_metadata
-        description: "Silver static vessel data from ShipStaticData messages, partitioned by date(processing_timestamp)."
+        description: "Silver static vessel data from ShipStaticData (Class A) and StaticDataReport (Class B, parts A and B) messages, partitioned by date(processing_timestamp)."
         freshness:
           warn_after: {count: 15, period: minute}
           error_after: {count: 60, period: minute}
@@ -69,6 +69,10 @@ sources:
             description: "Data quality flags: invalid_imo, draught_out_of_range."
           - name: processing_timestamp
             tests: [not_null]
+          - name: event_timestamp
+            description: "AIS message time (MetaData.time_utc). Null for rows written before Silver carried it."
+          - name: message_type
+            description: "ShipStaticData or StaticDataReport. Null for rows written before Silver carried it."
 
   - name: bronze
     database: marineflow-489815

@@ -1,4 +1,8 @@
-"""Bronze positions: raw aisstream.io PositionReport JSON -> flat rows with the original field names.
+"""Bronze positions: raw aisstream.io position reports -> flat rows with the original field names.
+
+Class A `PositionReport` and Class B `StandardClassBPositionReport` / `ExtendedClassBPositionReport` all
+land in the same columns (the names are the same in the three messages; a field a message does not carry,
+such as NavigationalStatus in Class B, is null). The raw message type is kept in `MessageType`.
 
 Bronze only rejects what cannot be real (no MMSI, no position, coordinates off the globe or the AIS
 "not available" 91/181, an unparseable time) and keeps those rows apart with the reason.
@@ -6,6 +10,14 @@ Bronze only rejects what cannot be real (no MMSI, no position, coordinates off t
 from marineflow.transforms.bronze.common import REJECT_REASON, SOURCE_SYSTEM, first_reason, split_rejects
 
 MESSAGE_TYPE = "PositionReport"
+CLASS_B_MESSAGE_TYPES = ("StandardClassBPositionReport", "ExtendedClassBPositionReport")
+MESSAGE_TYPES = (MESSAGE_TYPE,) + CLASS_B_MESSAGE_TYPES
+# Fields of REPORT_FIELDS that the Class B reports carry (aisstream.io message models).
+CLASS_B_FIELDS = (
+    "Cog", "Latitude", "Longitude", "MessageID", "PositionAccuracy", "Raim", "RepeatIndicator", "Sog",
+    "Timestamp", "TrueHeading", "UserID", "Valid",
+)
+CLASS_B_EXTRA_FIELDS = {"StandardClassBPositionReport": ("CommunicationState",), "ExtendedClassBPositionReport": ()}
 LAT_NOT_AVAILABLE, LON_NOT_AVAILABLE = 91.0, 181.0
 
 REPORT_FIELDS = (
@@ -25,9 +37,14 @@ def landing_schema():
 
     types = {"Cog": DoubleType(), "Latitude": DoubleType(), "Longitude": DoubleType(), "Sog": DoubleType(),
              "PositionAccuracy": BooleanType(), "Raim": BooleanType(), "Valid": BooleanType()}
-    report = StructType([StructField(name, types.get(name, IntegerType()), True) for name in REPORT_FIELDS])
+    def report(names):
+        return StructType([StructField(name, types.get(name, IntegerType()), True) for name in names])
+
+    class_b = [StructField(name, report(CLASS_B_FIELDS + CLASS_B_EXTRA_FIELDS[name]), True)
+               for name in CLASS_B_MESSAGE_TYPES]
     return StructType([
-        StructField("Message", StructType([StructField("PositionReport", report, True)]), True),
+        StructField("Message", StructType([StructField(MESSAGE_TYPE, report(REPORT_FIELDS), True)] + class_b),
+                    True),
         StructField("MessageType", StringType(), True),
         StructField("MetaData", StructType([
             StructField("MMSI", LongType(), True),
@@ -43,16 +60,21 @@ def landing_schema():
 def _select_fields(df):
     from pyspark.sql import functions as F
 
-    report = [F.col("Message.PositionReport." + name).alias(name) for name in REPORT_FIELDS]
+    def field(name):
+        sources = [F.col("Message.{}.{}".format(MESSAGE_TYPE, name))]
+        sources += [F.col("Message.{}.{}".format(kind, name)) for kind in CLASS_B_MESSAGE_TYPES
+                    if name in CLASS_B_FIELDS + CLASS_B_EXTRA_FIELDS[kind]]
+        return (F.coalesce(*sources) if len(sources) > 1 else sources[0]).alias(name)
+
     return df.select(
-        *report,
+        *[field(name) for name in REPORT_FIELDS],
         F.col("MetaData.MMSI").cast("string").alias("MMSI"),
         F.col("MetaData.MMSI_String").cast("string").alias("MMSI_String"),
         F.col("MetaData.ShipName").alias("ShipName"),
         F.col("MetaData.time_utc").alias("time_utc"),
+        F.col("MessageType").alias("MessageType"),
         F.lit(SOURCE_SYSTEM).alias("_source_system"),
-        F.col("MessageType").alias(_MESSAGE_TYPE_COL),
-    )
+    ).withColumn(_MESSAGE_TYPE_COL, F.col("MessageType"))
 
 
 def _add_partition_and_lineage(df, batch_id, pipeline_version, source_file):
@@ -77,7 +99,7 @@ def _reject_reason():
 
     lat, lon = F.col("Latitude"), F.col("Longitude")
     return first_reason([
-        (~F.col(_MESSAGE_TYPE_COL).eqNullSafe(MESSAGE_TYPE), "wrong_message_type"),
+        (~F.coalesce(F.col(_MESSAGE_TYPE_COL).isin(*MESSAGE_TYPES), F.lit(False)), "wrong_message_type"),
         (F.col("MMSI").isNull(), "missing_mmsi"),
         (lat.isNull() | lon.isNull(), "missing_position"),
         ((lat == LAT_NOT_AVAILABLE) | (lon == LON_NOT_AVAILABLE), "position_not_available"),

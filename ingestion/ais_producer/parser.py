@@ -59,27 +59,33 @@ def _parse_ais_timestamp(raw_ts: Optional[str]) -> str:
 # Validation and routing
 # =============================================================================
 
-def parse_message(raw: dict) -> tuple[Optional[dict], Optional[str]]:
+POSITION_TYPES = ("PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport")
+STATIC_TYPES = ("ShipStaticData", "StaticDataReport")
+
+
+def parse_message(raw: dict) -> "tuple[Optional[dict], Optional[str]]":
     """
     Validate and route an AIS message based on MessageType.
 
     Validation:
-      - PositionReport: requires valid lat/lon and MMSI
-      - ShipStaticData: requires MMSI
+      - position reports (Class A PositionReport, Class B Standard/Extended): valid lat/lon and MMSI
+      - static data (Class A ShipStaticData, Class B StaticDataReport part A or B): MMSI
 
     Returns (payload_dict, topic_key) or (None, None) if invalid/unhandled.
     The payload is the original raw dict with time_utc normalized to ISO 8601.
     """
     message_type = raw.get("MessageType", "")
+    if message_type not in POSITION_TYPES + STATIC_TYPES:
+        return None, None
 
-    if message_type == "PositionReport":
-        metadata = raw.get("MetaData", {})
-        message  = raw.get("Message", {}).get("PositionReport", {})
+    metadata = raw.get("MetaData", {})
+    message  = raw.get("Message", {}).get(message_type, {})
 
-        mmsi = str(metadata.get("MMSI") or message.get("UserID", ""))
-        if not mmsi:
-            return None, None
+    mmsi = str(metadata.get("MMSI") or message.get("UserID", ""))
+    if not mmsi:
+        return None, None
 
+    if message_type in POSITION_TYPES:
         lat = message.get("Latitude") or metadata.get("latitude")
         lon = message.get("Longitude") or metadata.get("longitude")
 
@@ -87,23 +93,8 @@ def parse_message(raw: dict) -> tuple[Optional[dict], Optional[str]]:
         if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
             return None, None
 
-        # Normalize timestamp in-place — only field we touch
-        if metadata.get("time_utc"):
-            raw["MetaData"]["time_utc"] = _parse_ais_timestamp(metadata["time_utc"])
+    # Normalize timestamp in-place — only field we touch
+    if metadata.get("time_utc"):
+        raw["MetaData"]["time_utc"] = _parse_ais_timestamp(metadata["time_utc"])
 
-        return raw, "positions"
-
-    if message_type == "ShipStaticData":
-        metadata = raw.get("MetaData", {})
-        message  = raw.get("Message", {}).get("ShipStaticData", {})
-
-        mmsi = str(metadata.get("MMSI") or message.get("UserID", ""))
-        if not mmsi:
-            return None, None
-
-        if metadata.get("time_utc"):
-            raw["MetaData"]["time_utc"] = _parse_ais_timestamp(metadata["time_utc"])
-
-        return raw, "metadata"
-
-    return None, None
+    return raw, "positions" if message_type in POSITION_TYPES else "metadata"

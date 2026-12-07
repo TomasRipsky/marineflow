@@ -61,6 +61,7 @@ vars:
     sudden_speed_change: 2
     loitering: 3
   dq_max_unknown_share_pct: 5
+  latency_max_lag_hours: 24          # dq latency: a Bronze row ingested later than this after its message time was replayed or reloaded, not streamed
   dq_max_bronze_silver_diff_pct: 0.1
   dq_volume_min_ratio: 0.5
   dq_volume_max_ratio: 2.0

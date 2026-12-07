@@ -79,3 +79,13 @@ def test_name_type_callsign_and_destination_are_cleaned(silver):
         "224000005": ("NAME", None, "EA1", "ROTTERDAM", "aisstream_live"),
     }
     assert {r.vessel_type_normalized for r in silver.values()} <= set(VESSEL_TYPES.values()) | {None}
+
+
+def test_message_time_and_type_are_carried_and_empty_class_b_text_is_null(spark):
+    from datetime import datetime
+
+    rows = [{"MMSI": "338000001", "ShipName": "", "Name": "  ", "Type": 37, "Callsign": "",
+             "MessageType": "StaticDataReport", "PartNumber": True, "time_utc": datetime(2026, 9, 27, 10, 1)}]
+    [row] = metadata.to_silver(spark.createDataFrame(rows, metadata.bronze_schema()), "s1").collect()
+    assert (row.vessel_name, row.callsign, row.vessel_type_normalized) == (None, None, "sailing_or_pleasure")
+    assert (row.event_timestamp, row.message_type) == (datetime(2026, 9, 27, 10, 1), "StaticDataReport")

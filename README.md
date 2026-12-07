@@ -24,7 +24,7 @@
 | **Lake** | Bronze, Silver and two reject tables in Delta Lake on GCS; exactly-once appends; hourly OPTIMIZE, daily VACUUM; read by BigQuery as BigLake tables |
 | **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **68 data tests**, unit tests, enforced contracts |
 | **Orchestration** | 1 Airflow DAG, hourly, 11 tasks |
-| **Quality** | **266 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
+| **Quality** | **280 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
 | **Infrastructure** | Terraform (IAM, GCS, BigQuery and its lake connection), 15 Docker Compose services |
 | **Reference data** | 291 MID codes → 228 flag states (the full ITU table) · 79 AIS ship-type codes → 11 categories · 13 navigation statuses · 15 port zones · 11 ocean boxes → 7 regions |
 
@@ -97,11 +97,11 @@ Where a change goes (a new column, an alert rule, a port) is in the [package REA
 
 | Table (BigQuery) | Delta path | What it holds |
 |---|---|---|
-| `marineflow_bronze.vessel_positions_raw` | `bronze/vessel_positions` | Position reports as received (PascalCase), lineage columns; partitioned by date and hour |
-| `marineflow_bronze.vessel_metadata_raw` | `bronze/vessel_metadata` | `ShipStaticData` as received |
+| `marineflow_bronze.vessel_positions_raw` | `bronze/vessel_positions` | Position reports as received (PascalCase: Class A `PositionReport`, Class B `StandardClassBPositionReport` / `ExtendedClassBPositionReport`), `MessageType`, lineage columns; partitioned by date and hour |
+| `marineflow_bronze.vessel_metadata_raw` | `bronze/vessel_metadata` | Static data as received: Class A `ShipStaticData` and Class B `StaticDataReport` (part A: name; part B: type, call sign), with `MessageType`, `PartNumber` and the AIS message time `time_utc` |
 | `marineflow_bronze.vessel_positions_rejected`, `vessel_metadata_rejected` | `bronze/*_rejected` | Rows Bronze refused, with `_reject_reason` (missing MMSI or position, position not available or out of range, unreadable time) |
 | `marineflow_silver.vessel_positions_clean` | `silver/vessel_positions` | snake_case, AIS "not available" values as null, flag from the MMSI's MID, ocean region, port zone, `speed_change_knots`, `heading_change_degrees` (smallest angle), `seconds_since_prev_ping`, `dq_flags` |
-| `marineflow_silver.vessel_metadata` | `silver/vessel_metadata` | Static data: type category, IMO with check digit, dimensions, draught (0 → null) |
+| `marineflow_silver.vessel_metadata` | `silver/vessel_metadata` | Static data: type category, IMO with check digit, dimensions, draught (0 → null), AIS message time `event_timestamp`, `message_type` |
 
 - **Exactly-once writes.** Every `foreachBatch` append carries `txnAppId` (stream name plus a hash of its checkpoint) and `txnVersion` (the batch id). Delta skips a version it has already committed, so a batch replayed after a crash adds nothing. The Bronze → Kafka write stays at-least-once; dbt staging deduplicates what reaches it.
 - **Maintenance.** `lake-maintenance` runs `run.py maintain`: OPTIMIZE of the two newest partitions of every table each hour, VACUUM (168 h retention) once a day.
@@ -125,7 +125,7 @@ The thresholds shared with dbt live in `processing/marineflow/reference/detectio
 ### dbt: staging, intermediate, marts
 
 ```
-staging        stg_vessel_positions (deduplicated per mmsi + event_timestamp, unusable dq flags dropped), stg_vessel_metadata (latest per MMSI)
+staging        stg_vessel_positions (deduplicated per mmsi + event_timestamp, unusable dq flags dropped), stg_vessel_metadata (latest per MMSI by message time; Class B parts A and B combined)
 intermediate   int_position_steps (each ping with its true previous ping, across batches and days), int_vessel_last_ping_daily,
                int_ingestion_hours (the hours the pipeline was actually ingesting)
 marts (gold)   8 gold models, contracts enforced
@@ -140,7 +140,7 @@ marts (gold)   8 gold models, contracts enforced
 | `vessel_loitering` | Sessions (gaps and islands) of slow movement in one 0.1° cell outside port zones, at least 3 hours |
 | `vessel_erratic_course` | Vessel-days with many COG changes over 45° on measurable steps, underway, outside port zones |
 | `vessel_risk_score` | Per vessel and data day, the weighted signals of the trailing 30 days, 0-100 |
-| `dq_daily_metrics` | Duplicates removed, share of each dq flag, unknown flags and types, latency, Bronze vs Silver, rejects |
+| `dq_daily_metrics` | Duplicates removed, share of each dq flag, unknown flags and types, ingestion latency (streamed Bronze rows only), Bronze vs Silver, rejects |
 
 Datasets follow the dbt target: `prod` writes to the real datasets (`marineflow_silver` views, `marineflow_intermediate`, `marineflow_gold`, failures in `marineflow_dq`); `dev` and `test` write to `dev_*` / `test_*` copies, so a local run never overwrites production. Rules, thresholds and where to add a detector are in the [dbt README](transformation/dbt/README.md); each model's exact rule is in its `schema.yml`.
 
@@ -236,7 +236,7 @@ cd ingestion/ais_producer && python main.py
 
 | Check | What it covers | Where |
 |---|---|---|
-| **266 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
+| **280 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
 | **1 Spark smoke test** (`tests/smoke/`) | The package in the project image: every transform, a backfill into Delta, `maintain --once` | Local, in the Spark image |
 | **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **68 data tests** after every hourly run | CI, Airflow |
 
@@ -252,7 +252,7 @@ CI (`.github/workflows/ci.yml`) runs on every push: Python 3.8 compatibility of 
 ## Known limits
 
 - **Port zones are 15 bounding boxes.** `port_name` is the zone containing a position, not the nearest port; port-to-port gaps and "outside ports" only mean "outside these 15". A real port catalogue would sharpen loitering, erratic course and dark events.
-- **Class A position reports only** (`PositionReport` messages); Class B and other message types are not ingested.
+- **Position and static reports only.** Class A (`PositionReport`, `ShipStaticData`) and Class B (`StandardClassBPositionReport`, `ExtendedClassBPositionReport`, `StaticDataReport`) are ingested; base stations, aids to navigation, safety messages and the other AIS types are not.
 - **Coverage is what aisstream.io's terrestrial receivers hear.** A vessel far offshore goes silent for the feed, not necessarily for the world; the coverage model only removes gaps caused by our own outages.
 - **The risk score is a documented heuristic.** Weights are a dbt var (gap by severity 5-15, port change +8, speed mismatch 15, over type limit 5, sudden speed change 2, loitering 3), capped at 100. Speed anomalies count once per episode (consecutive anomalous steps of one type), and the speed limit per vessel category is a dbt var calibrated on the data (`vessel_type_speed_limits`). On 2026-10-02 the top score is 87 and none reaches the cap (before episodes and calibrated limits, 21 vessels tied at 100). It is a lead to check, not a verdict.
 - **A multi-day run is still pending.** The redesign ran on the 2026-10-02 data and short live runs; the 30-day window and erratic course over weeks have not been exercised.

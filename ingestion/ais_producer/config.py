@@ -19,8 +19,12 @@ class Config:
     # Default covers the entire world
     AIS_BOUNDING_BOXES: list = [[[-90, -180], [90, 180]]]
 
-    # Filter to the two most data-rich message types
-    AIS_MESSAGE_TYPES: list = ["PositionReport", "ShipStaticData"]
+    # Class A position and static data, and their Class B counterparts (StaticDataReport arrives in
+    # two separate messages: part A with the name, part B with the ship type and call sign).
+    AIS_MESSAGE_TYPES: list = [
+        "PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport",
+        "ShipStaticData", "StaticDataReport",
+    ]
 
     # --- Kafka ---
     KAFKA_BOOTSTRAP_SERVERS: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
