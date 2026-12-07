@@ -15,24 +15,46 @@
   }
 
   /* hero ------------------------------------------------------------- */
-  var stats = [
-    [fmt(D.silver.positions), "positions processed"],
-    [fmt(D.silver.vessels), "distinct vessels"],
-    [fmt(D.silver.flags), "flag states"],
-    [fmt(D.gold.km), "km sailed (estimated)"]
-  ];
-  stats.forEach(function (s) { $("hero-stats").appendChild(el("div", "stat", "<b>" + s[0] + "</b><span>" + s[1] + "</span>")); });
-  (function snapshotNote() {
-    var ms = function (t) { return new Date(t.replace(" ", "T").replace(/\+00$/, "Z")).getTime(); };
-    var mins = Math.round((ms(D.silver.last_ts) - ms(D.silver.first_ts)) / 60000);
-    $("snapshot-note").textContent = "Snapshot read from BigQuery on " + D.generated_at + ": live positions from " +
-      D.silver.first_ts.slice(0, 16) + " to " + D.silver.last_ts.slice(0, 16) + " UTC, " + Math.floor(mins / 60) + " h " + (mins % 60) +
-      " min of the feed. Not a 24-hour run.";
-  })();
+  var ms = function (t) { return new Date(t.replace(" ", "T").replace(/\+00$/, "Z")).getTime(); };
+  var scopes = {
+    day: {
+      stats: [[D.silver.positions, "positions processed"], [D.silver.vessels, "distinct vessels"],
+              [D.silver.flags, "flag states"], [D.gold.km, "km sailed (estimated)"]],
+      note: function () {
+        var mins = Math.round((ms(D.silver.last_ts) - ms(D.silver.first_ts)) / 60000);
+        return "Snapshot read from BigQuery on " + D.generated_at + ": live positions of " + D.day + ", from " +
+          D.silver.first_ts.slice(0, 16) + " to " + D.silver.last_ts.slice(0, 16) + " UTC, " + Math.floor(mins / 60) + " h " +
+          (mins % 60) + " min of the feed. Not a 24-hour run. The sections below show this day.";
+      }
+    }
+  };
   if (D.total) {
-    $("snapshot-note").textContent += " Across every run so far: " + fmt(D.total.positions) + " positions from " +
-      fmt(D.total.vessels) + " vessels, " + fmt(D.total.hours) + " hours of feed over " + fmt(D.total.days) + " days.";
+    scopes.total = {
+      stats: [[D.total.positions, "positions processed"], [D.total.vessels, "distinct vessels"],
+              [D.total.flags, "flag states"], [D.total.km, "km sailed (estimated)"]],
+      note: function () {
+        return "Every run so far, read from BigQuery on " + D.generated_at + ": " + fmt(D.total.hours) + " hours of feed over " +
+          fmt(D.total.days) + " days, processed by successive versions of the pipeline. The sections below show " + D.day + ".";
+      }
+    };
   }
+  function showScope(name) {
+    var sc = scopes[name] || scopes.day, box = $("hero-stats");
+    box.textContent = "";
+    sc.stats.forEach(function (s) { box.appendChild(el("div", "stat", "<b>" + fmt(s[0]) + "</b><span>" + s[1] + "</span>")); });
+    $("snapshot-note").textContent = sc.note();
+    Array.prototype.forEach.call(document.querySelectorAll("#hero-scope button"), function (b) {
+      b.setAttribute("aria-pressed", String(b.getAttribute("data-scope") === name));
+    });
+  }
+  if (scopes.total) {
+    Array.prototype.forEach.call(document.querySelectorAll("#hero-scope button"), function (b) {
+      b.addEventListener("click", function () { showScope(b.getAttribute("data-scope")); });
+    });
+  } else {
+    $("hero-scope").hidden = true;
+  }
+  showScope("day");
   $("footer-note").textContent = "Data snapshot: " + D.generated_at;
 
   /* heat map --------------------------------------------------------- */

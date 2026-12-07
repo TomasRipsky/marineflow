@@ -70,8 +70,11 @@ def main():
     # Every run so far, for one line under the day's numbers; the days were processed by different pipeline versions
     data["total"] = num(run(f"""
         SELECT COUNT(*) positions, COUNT(DISTINCT mmsi) vessels, COUNT(DISTINCT partition_date) days,
-               COUNT(DISTINCT TIMESTAMP_TRUNC(event_timestamp, HOUR)) hours
-        FROM {table} WHERE partition_date >= DATE '1970-01-01'"""), "positions", "vessels", "days", "hours")[0]
+               COUNT(DISTINCT TIMESTAMP_TRUNC(event_timestamp, HOUR)) hours, COUNT(DISTINCT flag_country) flags
+        FROM {table} WHERE partition_date >= DATE '1970-01-01'"""), "positions", "vessels", "days", "hours", "flags")[0]
+    data["total"]["km"] = num(run(f"""
+        SELECT ROUND(SUM(estimated_distance_km)) km FROM {gold}.vessel_activity_summary`
+        WHERE date_day >= DATE '1970-01-01'"""), "km")[0]["km"]
 
     data["gold"] = num(run(f"""
         SELECT COUNT(*) vessel_days, ROUND(SUM(estimated_distance_km)) km, SUM(sharp_turns) sharp_turns,

@@ -46,6 +46,10 @@
     <p class="eyebrow">Real-time monitoring · analytics · live AIS feed</p>
     <h1>Watch the world's ships <em>in real time</em>. Understand them <em>over time</em>.</h1>
     <p class="lede">MarineFlow ingests every ship position broadcast worldwide. A monitoring layer shows traffic, alerts and the health of the pipeline itself within seconds; an analytics layer keeps every position in a Delta Lake and turns it into hourly, tested vessel activity, port traffic, behaviour detectors and a daily risk score.</p>
+    <div class="scope" id="hero-scope" role="group" aria-label="Numbers shown">
+      <button type="button" data-scope="day" aria-pressed="true">Latest day</button>
+      <button type="button" data-scope="total" aria-pressed="false">All runs</button>
+    </div>
     <div class="stats" id="hero-stats" aria-live="polite"></div>
     <p class="snapshot" id="snapshot-note"></p>
   </div>
