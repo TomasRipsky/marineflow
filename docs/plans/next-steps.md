@@ -80,3 +80,11 @@ Do not re-add the STS flag without it (see CLAUDE.md).
 - Bronze keeps the 999 replayed rows of 2026-10-02 on purpose (raw archive; staging deduplicates). Remove only if the
   owner prefers a clean Bronze.
 - Owner side: the stale `.env` variables listed in `docs/plans/legacy-cleanup.md` (never edited by Claude).
+
+## Diagnosed 2026-12-07: Bronze vs Silver row differences are double receptions, not loss
+
+Silver had 3 rows fewer than Bronze on 2026-11-30 and 1 fewer on 2026-12-07. Per-MMSI counts locate them: one row each
+for 367375270, 367389230, 367479990 (11-30) and 367669370 (12-07). Each is the same AIS report heard twice, by two
+receivers, 0.7 ms apart (e.g. 13:36:03.167205 and 13:36:03.167905, same position to 1e-6 deg). Silver timestamps
+carry milliseconds and `deduplicate()` keeps one row per `(mmsi, event_timestamp)`, so it merges them, as intended.
+`dq_daily_metrics.bronze_silver_diff_pct` (0.002% on 11-30) counts them; no fix needed.
