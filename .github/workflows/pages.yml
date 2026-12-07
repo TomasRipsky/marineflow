@@ -32,5 +32,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - id: deployment
+      # deploy-pages sometimes looks up the artifact before GitHub lists it ("No artifacts named
+      # github-pages"); it failed on 3 runs out of many and the rerun passed each time. Retry once.
+      - id: first_try
         uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Wait before the retry
+        if: steps.first_try.outcome == 'failure'
+        run: sleep 30
+      - id: retry
+        if: steps.first_try.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deployment
+        name: Page URL
+        run: echo "page_url=${{ steps.first_try.outputs.page_url || steps.retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
