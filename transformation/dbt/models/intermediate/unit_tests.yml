@@ -46,6 +46,11 @@ unit_tests:
           union all
           select '211000002', date '2026-09-01',
                  struct(timestamp '2026-09-01 12:00:00', 10.0, 20.0, 10.0, 90.0, 90, cast(null as string))
+      - input: ref('int_position_ports')
+        format: sql
+        rows: |
+          select '0' as mmsi, timestamp '2026-01-01 00:00:00' as event_timestamp, date '2026-01-01' as event_date,
+                 0 as port_id, 'None' as port_name, 'XX' as port_country, 'S' as harbor_size, 0.0 as distance_to_port_km
     expect:
       rows:
         - {mmsi: "211000001", event_timestamp: "2026-11-10 00:00:00", seconds_since_prev: 648000, is_measurable_step: false, is_position_jump: false}
@@ -92,9 +97,54 @@ unit_tests:
           select '0' as mmsi, date '2026-01-01' as event_date,
                  struct(timestamp '2026-01-01 00:00:00' as event_timestamp, 0.0 as latitude, 0.0 as longitude,
                         0.0 as speed_over_ground, 0.0 as course_over_ground, 0 as heading, cast(null as string) as port_name) as last_ping
+      # The port columns come from the catalogue, not from Silver (whose port_name is null in every row above).
+      - input: ref('int_position_ports')
+        format: sql
+        rows: |
+          select '211000001' as mmsi, timestamp '2026-11-10 03:30:00' as event_timestamp, date '2026-11-10' as event_date,
+                 42 as port_id, 'Testport' as port_name, 'DE' as port_country, 'S' as harbor_size, 1.5 as distance_to_port_km
     expect:
       rows:
-        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:30:00", gap_observed: true}
-        - {mmsi: "211000001", event_timestamp: "2026-11-10 03:30:00", gap_observed: true}
-        - {mmsi: "211000002", event_timestamp: "2026-11-10 10:30:00", gap_observed: true}
-        - {mmsi: "211000002", event_timestamp: "2026-11-10 13:30:00", gap_observed: false}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:30:00", gap_observed: true, port_name: null, is_in_port_zone: false}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 03:30:00", gap_observed: true, port_name: Testport, is_in_port_zone: true}
+        - {mmsi: "211000002", event_timestamp: "2026-11-10 10:30:00", gap_observed: true, port_name: null, is_in_port_zone: false}
+        - {mmsi: "211000002", event_timestamp: "2026-11-10 13:30:00", gap_observed: false, port_name: null, is_in_port_zone: false}
+
+  - name: ports_nearest_catalogue_port_within_the_radius
+    description: >
+      Each position gets the nearest World Port Index port within port_radius_km (5 km), or no row. A position
+      between two ports takes the closer one; a port 7 km away is out of range; the grid copies a port into the
+      longitude cells across the antimeridian and into the extra longitude cells a high latitude needs.
+    model: int_position_ports
+    overrides:
+      macros:
+        is_incremental: false
+      vars:
+        port_radius_km: 5
+    given:
+      - input: ref('world_port_index')
+        format: sql
+        rows: |
+          select 1 as port_id, 'West' as port_name, 'AA' as port_country, 10.0 as latitude, 20.0 as longitude, 'L' as harbor_size
+          union all select 2, 'East', 'AA', 10.0, 20.06, 'S'
+          union all select 3, 'Dateline', 'FJ', -16.8, 179.98, 'S'
+          union all select 4, 'Polar', 'NO', 78.2, 15.6, 'M'
+      - input: ref('stg_vessel_positions')
+        format: sql
+        rows: |
+          with base as (
+            select '211000001' as mmsi, 10.0 as latitude, 20.02 as longitude,
+                   timestamp '2026-11-10 00:00:00' as event_timestamp, date '2026-11-10' as partition_date
+          )
+          select * from base
+          union all select * replace (20.045 as longitude, timestamp '2026-11-10 00:01:00' as event_timestamp) from base
+          union all select * replace (10.063 as latitude, 20.0 as longitude, timestamp '2026-11-10 00:02:00' as event_timestamp) from base
+          union all select * replace (-16.8 as latitude, -179.99 as longitude, timestamp '2026-11-10 00:03:00' as event_timestamp) from base
+          union all select * replace (78.2 as latitude, 15.78 as longitude, timestamp '2026-11-10 00:04:00' as event_timestamp) from base
+          union all select * replace (cast(null as float64) as latitude, timestamp '2026-11-10 00:05:00' as event_timestamp) from base
+    expect:
+      rows:
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:00:00", port_id: 1, port_name: West}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:01:00", port_id: 2, port_name: East}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:03:00", port_id: 3, port_name: Dateline}
+        - {mmsi: "211000001", event_timestamp: "2026-11-10 00:04:00", port_id: 4, port_name: Polar}

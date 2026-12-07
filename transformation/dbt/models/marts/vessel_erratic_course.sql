@@ -21,7 +21,7 @@ select
     avg_heading_change,
     concat(
         cast(sharp_turns as string),
-        ' sharp course changes underway (>{{ var("sharp_turn_degrees") }} degrees at {{ var("sharp_turn_min_sog_knots") }}+ kn, outside port zones), average heading change ',
+        ' sharp course changes underway (>{{ var("sharp_turn_degrees") }} degrees at {{ var("sharp_turn_min_sog_knots") }}+ kn, outside ports), average heading change ',
         cast(round(avg_heading_change, 1) as string),
         ' degrees'
     )                                       as description,

@@ -30,7 +30,8 @@ vars:
   coverage_min_positions_per_hour: 10000  # fewer positions than this in an hour = the pipeline was not ingesting (the feed gives ~340k)
   prev_ping_lookback_days: 30        # how far back a vessel's previous ping is looked up: the longest detectable AIS gap
   loiter_lookback_hours: 24
-  metadata_lookback_days: 90         # Silver metadata partitions read to resolve a vessel's latest static data
+  port_radius_km: 5                  # a position this close to a World Port Index port is in that port (int_position_ports)
+  metadata_lookback_days: 90        # Silver metadata partitions read to resolve a vessel's latest static data
   speed_episode_break_minutes: 30   # consecutive anomalous steps of one type form one episode unless the track is silent this long
   # Speed limit per vessel category (knots) for OVER_TYPE_LIMIT / SPEED_MISMATCH. Every category of
   # processing/marineflow/reference/vessel_types.py needs one (tests/test_reference_mappings.py).
@@ -85,6 +86,18 @@ models:
       +on_schema_change: append_new_columns   # required with enforced contracts; dropping a column needs --full-refresh
       +contract:
         enforced: true
+
+seeds:
+  marineflow:
+    +dataset: marineflow_intermediate
+    world_port_index:
+      +column_types:
+        port_id: int64
+        port_name: string
+        port_country: string
+        latitude: float64
+        longitude: float64
+        harbor_size: string
 
 data_tests:
   marineflow:

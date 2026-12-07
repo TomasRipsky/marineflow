@@ -74,7 +74,7 @@ class DbtModelsTest(unittest.TestCase):
                         self.assertNotIn(name, text)
 
     def test_loitering_carries_no_always_null_port_columns(self):
-        """vessel_loitering only looks outside port zones, where Silver leaves these three null."""
+        """vessel_loitering only looks outside ports, where int_position_steps leaves the port columns null."""
         sql = (MARTS / "vessel_loitering.sql").read_text()
         code = "\n".join(line.split("--")[0] for line in sql.splitlines())   # ignore comments
         for column in ("port_name", "port_country", "distance_to_port_km"):

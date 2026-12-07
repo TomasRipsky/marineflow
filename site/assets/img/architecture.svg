@@ -128,7 +128,7 @@
   <g class="badge"><circle cx="470" cy="424" r="11"/><text x="470" y="428">8</text></g>
 
   <g class="cold"><rect class="box" x="220" y="424" width="210" height="66" rx="9"/>
-    <text class="h c" x="325" y="452">dbt · staging → int → marts</text><text class="s c" x="325" y="471">8 gold models · 68 data tests</text></g>
+    <text class="h c" x="325" y="452">dbt · staging → int → marts</text><text class="s c" x="325" y="471">8 gold models · 76 data tests</text></g>
   <g class="badge"><circle cx="220" cy="424" r="11"/><text x="220" y="428">9</text></g>
 
   <g class="store"><rect class="box" x="40" y="424" width="140" height="66" rx="9"/>

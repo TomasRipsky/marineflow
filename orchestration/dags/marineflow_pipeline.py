@@ -146,7 +146,7 @@ locally they run in dedicated Docker containers.
 1. **check_silver_data_arrived** — verify Silver has new data (last 2h)
 2. **dbt_source_freshness** — Silver freshness (warn 15 min, error 60 min); a side task that never blocks
 3. **dbt_staging** — the staging views
-4. **dbt_intermediate** — `int_ingestion_hours` and `int_vessel_last_ping_daily`, then `int_position_steps`
+4. **dbt_intermediate** — seed `world_port_index`, then `int_ingestion_hours`, `int_position_ports` and `int_vessel_last_ping_daily`, then `int_position_steps`
 5. **dbt_batch_models** — `vessel_activity_summary`, `port_traffic`, `dq_daily_metrics`
 6. **dbt_dark_events / dbt_speed_anomalies / dbt_loitering** — detectors, in parallel
 7. **dbt_erratic_course** — reads `vessel_activity_summary`
@@ -198,8 +198,11 @@ automatic compaction.
     # ── 1d. dbt — intermediate tables shared by every mart ─────────────────
     dbt_intermediate = BashOperator(
         task_id="dbt_intermediate",
-        bash_command=DBT_CMD.format("run --select int_ingestion_hours int_vessel_last_ping_daily int_position_steps"),
-        doc_md="Hours the pipeline was ingesting, each vessel's last ping per day, then every position with its previous ping.",
+        # The port catalogue seed is reloaded first (a load job, free): int_position_ports reads it.
+        bash_command=DBT_CMD.format("seed --select world_port_index") + " && "
+        + DBT_CMD.format("run --select int_ingestion_hours int_position_ports int_vessel_last_ping_daily int_position_steps"),
+        doc_md="Port catalogue seed, hours the pipeline was ingesting, the nearest port of each position, each vessel's "
+               "last ping per day, then every position with its previous ping.",
     )
 
     # ── 2. dbt — daily models ──────────────────────────────────────────────

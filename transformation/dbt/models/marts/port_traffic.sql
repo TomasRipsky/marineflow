@@ -10,15 +10,17 @@ with positions as (
         *,
         prev_port_name is null or prev_port_name != port_name as is_port_entry
     from {{ ref('int_position_steps') }}
-    where port_name is not null
+    where port_id is not null
     {% if is_incremental() %}
       and event_date >= {{ incremental_cutoff_date('date_day') }}
     {% endif %}
 )
 
 select
+    port_id,
     port_name,
     port_country,
+    harbor_size,
     event_date                                  as date_day,
 
     count(distinct mmsi)                        as unique_vessels,
@@ -57,4 +59,4 @@ select
 
     current_timestamp()                         as gold_processed_at
 from positions
-group by port_name, port_country, event_date
+group by port_id, port_name, port_country, harbor_size, event_date

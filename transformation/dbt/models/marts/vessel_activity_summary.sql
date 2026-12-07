@@ -35,7 +35,7 @@ daily as (
         {{ latest_non_null('vessel_type_normalized') }}                    as vessel_type,
 
         count(*)                                                           as position_count,
-        count(distinct port_name)                                          as distinct_ports_visited,
+        count(distinct port_id)                                            as distinct_ports_visited,
         countif(is_in_port_zone)                                           as positions_in_port,
         countif(not coalesce(is_in_port_zone, false))                      as positions_at_sea,
 

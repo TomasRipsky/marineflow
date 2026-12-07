@@ -63,6 +63,14 @@ fine. Check `dq_daily_metrics` per day and the DAG's hourly runs.
 
 ## 4. Real port catalogue (unblocks better loitering, port traffic, erratic course)
 
+**Done in dbt (branch, measured on dev 2026-12-07):** seed `world_port_index` (NGA WPI, 3,669 ports) and
+`int_position_ports` (nearest port within `port_radius_km` = 5 km, grid pre-join); `int_position_steps` and
+`int_vessel_last_ping_daily` take their port columns from it, so every mart uses the catalogue. Silver's boxes are
+kept (Spark unchanged). 2026-10-02 on dev vs prod: erratic course 148 -> 60 vessel-days, port traffic 11 -> 861
+ports, loitering 220 -> 159 sessions, positions in port 221,565 -> 595,858 of 1,261,841. Prod rollout needs the
+owner: `--full-refresh` of the intermediate models and the marts that read ports (port_traffic changes grain to
+port_id). STS still not re-added: it needs its own design. Original note:
+
 Only 15 port boxes (`processing/marineflow/reference/geography.py`). Effects measured: `vessel_erratic_course` still
 flags ferries in archipelagos and straits (148 vessel-days on 2026-10-02, mostly passenger/high-speed craft), port
 traffic and `port_name` are limited. Plan: World Port Index as a dbt seed + BigQuery geo join (ST_DWITHIN) in an
