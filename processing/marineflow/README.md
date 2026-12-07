@@ -34,7 +34,10 @@ the Parquet datasets had (design section 10). BigQuery reads them as BigLake tab
 - **Initialisation.** `run.py init`, with every writer stopped, makes all six tables Delta tables: Bronze still in
   Parquet is converted in place (`CONVERT TO DELTA`; only data files are added, `_SUCCESS` and `_temporary/`
   leftovers are not, and nothing is deleted), and a missing table is created empty with the writers' schema, so
-  BigQuery can create its BigLake table before the first row. Re-running it changes nothing. A writer refuses
+  BigQuery can create its BigLake table before the first row; a Delta table that lacks a column the writers now
+  produce gets it added (`ALTER TABLE ... ADD COLUMNS`, nullable, old rows read null). The streams append without
+  schema evolution, so after a writer gains a column, stop the writers and run `init` once before restarting them.
+  Re-running it changes nothing. A writer refuses
   to start on a path that holds Parquet without a `_delta_log` (VACUUM would otherwise delete those files).
 - **Order on an empty lake: `init`, then `terraform apply`.** BigQuery cannot create a BigLake table over a path
   without a `_delta_log`, so on a fresh bucket `run.py init` must run before Terraform creates the lake tables.

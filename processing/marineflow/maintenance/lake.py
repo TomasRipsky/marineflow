@@ -111,10 +111,29 @@ def empty_tables(spark, cfg) -> Dict[str, tuple]:
     }
 
 
+def missing_columns(existing, wanted) -> List[tuple]:
+    """(name, Spark SQL type) of the top-level columns in `wanted` that `existing` lacks, in `wanted` order.
+    Names compare case-insensitively, as Spark resolves them."""
+    have = {field.name.lower() for field in existing.fields}
+    return [(field.name, field.dataType.simpleString()) for field in wanted.fields if field.name.lower() not in have]
+
+
+def _add_missing_columns(spark, path: str, wanted) -> str:
+    """Add the columns of `wanted` the Delta table at path lacks; returns what was done ("" for nothing)."""
+    added = missing_columns(spark.read.format("delta").load(path).schema, wanted)
+    if not added:
+        return ""
+    spark.sql("ALTER TABLE delta.`{}` ADD COLUMNS ({})".format(
+        path, ", ".join("`{}` {}".format(n, t) for n, t in added)))
+    return "added columns: " + ", ".join(n for n, _ in added)
+
+
 def init_lake(spark, cfg, log) -> Dict[str, str]:
     """Make every table of the lake a Delta table; returns table -> outcome. Idempotent.
 
-    - already Delta: left alone;
+    - already Delta: every column the writers now produce and the table lacks is added (nullable, existing
+      rows read it as null) with ALTER TABLE ... ADD COLUMNS; nothing else changes. The streams append
+      without schema evolution, so this is the one-off step after a writer gains a column;
     - Bronze still in plain Parquet: CONVERT TO DELTA in place. Only data files are added (`_SUCCESS` and
       `_temporary/` leftovers are not), and nothing is deleted;
     - missing or empty: created empty, with the writers' schema, so BigQuery can create its BigLake table
@@ -129,12 +148,13 @@ def init_lake(spark, cfg, log) -> Dict[str, str]:
         path = getattr(cfg.paths, name)
         names = lake.entries(spark, path)
         if lake.DELTA_LOG in names:
-            outcome[name] = "already Delta"
+            outcome[name] = _add_missing_columns(spark, path, df.schema) or "already Delta"
         elif any(not n.startswith(("_", ".")) for n in names):
             if name not in BRONZE_PARTITIONS:
                 raise RuntimeError("{} holds Parquet written before the package; remove it and run backfill".format(path))
             spark.sql("CONVERT TO DELTA parquet.`{}` PARTITIONED BY ({})".format(path, BRONZE_PARTITIONS[name]))
-            outcome[name] = "converted"
+            added = _add_missing_columns(spark, path, df.schema)
+            outcome[name] = "converted" + ("; " + added if added else "")
         else:
             df.write.format("delta").mode("append").partitionBy(*partition_cols).save(path)
             outcome[name] = "created empty"

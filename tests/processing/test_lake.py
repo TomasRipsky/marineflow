@@ -113,7 +113,7 @@ def test_init_converts_bronze_keeping_every_row_and_leaving_committer_leftovers_
 
     log = Log()
     outcome = maintenance.init_lake(spark, cfg, log)
-    assert outcome["bronze_positions"] == "converted"
+    assert outcome["bronze_positions"].startswith("converted; added columns: Cog")
     assert outcome["bronze_metadata"] == "created empty"
     table = lake.read(spark, str(bronze))
     assert table.count() == 4
@@ -132,6 +132,38 @@ def test_init_creates_missing_tables_with_the_writers_schema(spark, cfg):
     expected = positions.to_silver(spark.createDataFrame([], positions.bronze_schema()), "x").schema
     assert [f.name for f in silver.schema] == [f.name for f in expected]
     assert "dq_flags" in silver.columns
+
+
+def test_missing_columns_lists_new_columns_only_case_insensitively():
+    from pyspark.sql.types import StringType, StructField, StructType, TimestampType
+
+    old = StructType([StructField("mmsi", StringType()), StructField("Name", StringType())])
+    new = StructType([StructField("MMSI", StringType()), StructField("name", StringType()),
+                      StructField("event_timestamp", TimestampType())])
+    assert maintenance.missing_columns(old, new) == [("event_timestamp", "timestamp")]
+    assert maintenance.missing_columns(new, new) == []
+
+
+def test_init_adds_the_columns_a_writer_gained_and_old_rows_read_null(spark, cfg):
+    from marineflow.transforms.silver import metadata
+
+    maintenance.init_lake(spark, cfg, Log())
+    path = cfg.paths.silver_metadata
+    current = lake.read(spark, path)
+    old = current.drop("event_timestamp", "message_type")
+    # Recreate the table as it was before the message time and type existed, with one row.
+    old.write.format("delta").mode("overwrite").option("overwriteSchema", "true").partitionBy("partition_date").save(path)
+    row = metadata.to_silver(spark.createDataFrame([{"MMSI": "224000001"}], metadata.bronze_schema()), "s")
+    row.drop("event_timestamp", "message_type").write.format("delta").mode("append").save(path)
+
+    outcome = maintenance.init_lake(spark, cfg, Log())
+    assert outcome["silver_metadata"] == "added columns: event_timestamp, message_type"
+    table = lake.read(spark, path)
+    assert dict(table.dtypes)["event_timestamp"] == "timestamp"
+    assert table.where("event_timestamp is null").count() == 1
+    # the writer's append (no schema evolution) now succeeds
+    row.write.format("delta").mode("append").save(path)
+    assert maintenance.init_lake(spark, cfg, Log())["silver_metadata"] == "already Delta"
 
 
 def test_init_refuses_silver_parquet_written_before_the_package(spark, cfg):

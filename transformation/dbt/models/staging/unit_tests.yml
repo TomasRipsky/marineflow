@@ -40,6 +40,9 @@ unit_tests:
       a type the vessel declared before. Other fields come from the latest message. Only two different known types
       are a conflict.
     model: stg_vessel_metadata
+    overrides:
+      vars:
+        metadata_event_time_present: true
     given:
       - input: source('silver', 'vessel_metadata')
         format: sql
@@ -48,7 +51,8 @@ unit_tests:
             select '211000001' as mmsi, 'A' as vessel_name, 'tanker' as vessel_type_normalized, cast(null as string) as imo_number,
                    cast(null as string) as callsign, cast(null as string) as destination_clean, cast(null as float64) as draught,
                    cast([] as array<string>) as dq_flags, timestamp '2026-11-10 09:00:00' as processing_timestamp,
-                   's1' as _silver_batch_id, current_date() as partition_date
+                   's1' as _silver_batch_id, current_date() as partition_date,
+                   cast(null as timestamp) as event_timestamp, 'ShipStaticData' as message_type
           )
           select * from base
           union all select * replace ('unknown' as vessel_type_normalized, timestamp '2026-11-10 10:00:00' as processing_timestamp, 's2' as _silver_batch_id) from base
@@ -63,3 +67,33 @@ unit_tests:
         - {mmsi: "211000002", vessel_name: A, vessel_type_normalized: tanker, has_conflicting_types: false}
         - {mmsi: "211000003", vessel_name: B, vessel_type_normalized: cargo, has_conflicting_types: false}
         - {mmsi: "211000004", vessel_name: A, vessel_type_normalized: unknown, has_conflicting_types: false}
+
+  - name: stg_metadata_class_b_parts_and_message_time
+    description: >
+      A Class B vessel sends its name (StaticDataReport part A) and its type and call sign (part B) in separate
+      messages: staging combines them, so it gets both. Recency is the AIS message time, not arrival order: a message
+      that arrived later but was sent earlier does not win. Rows without a message time fall back to processing time.
+    model: stg_vessel_metadata
+    overrides:
+      vars:
+        metadata_event_time_present: true
+    given:
+      - input: source('silver', 'vessel_metadata')
+        format: sql
+        rows: |
+          with base as (
+            select '338000001' as mmsi, 'SEA BREEZE' as vessel_name, cast(null as string) as vessel_type_normalized,
+                   cast(null as string) as imo_number, cast(null as string) as callsign,
+                   cast(null as string) as destination_clean, cast(null as float64) as draught,
+                   cast([] as array<string>) as dq_flags, timestamp '2026-11-10 10:00:00' as processing_timestamp,
+                   's1' as _silver_batch_id, current_date() as partition_date,
+                   timestamp '2026-11-10 09:59:00' as event_timestamp, 'StaticDataReport' as message_type
+          )
+          select * from base
+          union all select * replace (cast(null as string) as vessel_name, 'sailing_or_pleasure' as vessel_type_normalized, 'WDA1' as callsign, timestamp '2026-11-10 10:01:00' as processing_timestamp, timestamp '2026-11-10 10:00:30' as event_timestamp, 's2' as _silver_batch_id) from base
+          union all select * replace ('211000001' as mmsi, 'NEW' as vessel_name, 'cargo' as vessel_type_normalized, timestamp '2026-11-10 08:00:00' as processing_timestamp, timestamp '2026-11-10 08:00:00' as event_timestamp, 'ShipStaticData' as message_type) from base
+          union all select * replace ('211000001' as mmsi, 'OLD' as vessel_name, 'tanker' as vessel_type_normalized, timestamp '2026-11-10 11:00:00' as processing_timestamp, timestamp '2026-11-10 07:00:00' as event_timestamp, 'ShipStaticData' as message_type) from base
+    expect:
+      rows:
+        - {mmsi: "338000001", vessel_name: SEA BREEZE, vessel_type_normalized: sailing_or_pleasure, callsign: WDA1}
+        - {mmsi: "211000001", vessel_name: NEW, vessel_type_normalized: cargo, callsign: null}

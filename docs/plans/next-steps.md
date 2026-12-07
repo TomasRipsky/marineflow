@@ -71,12 +71,17 @@ Do not re-add the STS flag without it (see CLAUDE.md).
 
 ## 5. Smaller items
 
-- AIS Class B messages (only Class A `PositionReport`/`ShipStaticData` are ingested): producer subscription + Bronze
-  extract for `StandardClassBPositionReport` / `StaticDataReport`.
-- `dq_daily_metrics.latency_*` is meaningless for backfilled days (processing time is the backfill time); label it or
-  compute latency from Bronze `ingestion_timestamp` for streamed rows only.
-- Silver metadata has no message time (only `processing_timestamp`), so "latest static data" is arrival order: carry
-  the AIS message time into Silver metadata if exact recency matters.
+- ~~AIS Class B, message time in Silver metadata, latency on backfilled days~~ done on branch
+  `worktree-agent-a587e0546e5fdbf1e` (2026-12-07), not yet deployed. Producer subscribes to and routes
+  `StandardClassBPositionReport`, `ExtendedClassBPositionReport` and `StaticDataReport`; Bronze records `MessageType`
+  (and `PartNumber`, `time_utc` for metadata); Silver metadata carries `event_timestamp` and `message_type`;
+  `stg_vessel_metadata` ranks by message time and takes name / call sign / type as the latest non-null value, so a
+  Class B vessel's part A (name) and part B (type) combine. `dq_daily_metrics.latency_*` is now Bronze
+  `ingestion_timestamp - time_utc` for rows ingested within `latency_max_lag_hours` (24 h): on dev, 2026-10-02 p50
+  78 s / p99 4,060 s (was ~58 days). Deployment: stop every writer, `run.py init` (adds the new columns with
+  ALTER TABLE ADD COLUMNS; the streams append without schema evolution and would fail on the new columns
+  otherwise), restart, restart the producer. To measure: `pct_unknown_type` (16.6-18.7% on dev before Class B)
+  after a day of Class B static data. aisstream.io announces its shutdown on 2026-12-31.
 - Bronze keeps the 999 replayed rows of 2026-10-02 on purpose (raw archive; staging deduplicates). Remove only if the
   owner prefers a clean Bronze.
 - Owner side: the stale `.env` variables listed in `docs/plans/legacy-cleanup.md` (never edited by Claude).

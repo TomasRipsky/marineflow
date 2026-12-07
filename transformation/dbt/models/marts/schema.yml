@@ -382,8 +382,10 @@ models:
   - name: dq_daily_metrics
     description: >
       Data quality per Silver day (positions): rows, vessels, duplicates removed by staging, share of rows per dq flag,
-      share of vessels without a known type, processing latency (processing_timestamp - event_timestamp), the
-      Bronze-Silver row difference and the rows Bronze rejected. Incremental on metric_date.
+      share of vessels without a known type, ingestion latency (Bronze ingestion_timestamp - AIS message time, only
+      for rows ingested within `latency_max_lag_hours` of their message time, i.e. streamed, not replayed or
+      reloaded; null for a day without such rows; Silver's processing_timestamp is not used because a backfill
+      stamps the backfill time), the Bronze-Silver row difference and the rows Bronze rejected. Incremental on metric_date.
     columns:
       - name: metric_date
         data_type: date

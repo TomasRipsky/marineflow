@@ -4,7 +4,8 @@
    local Bronze Delta table written for the occasion (OUTPUT_ROOT/CHECKPOINT_ROOT point at a temp dir);
    the Silver Delta table is read back, the backfill is re-run (same row count), then
    `run.py maintain --once` runs one OPTIMIZE/VACUUM cycle over the lake. The Delta jars are the ones
-   baked into the image.
+   baked into the image. Then a Silver metadata table in the pre-message-time schema gets its new columns
+   from `run.py init`, and a Class B StaticDataReport row appends to it.
 2. The hot path (applyInPandasWithState with the real GroupState) over a synthetic `rate` stream:
    four vessels ping every 60 s of event time and move 0.67 nm per ping (40 kn, over the 35 kn
    limit and under the 60 kn jump threshold) while reporting SOG 10, and every fifth ping has SOG 102.3
@@ -94,6 +95,33 @@ def backfill_through_run_py(spark, root):
     if not (root / "run" / "lake_maintenance.state").exists():
         fail("run.py maintain --once left no VACUUM state")
     print("OK: run.py maintain --once optimized and vacuumed the lake")
+
+    # A Silver metadata table as written before the message time existed; `init` must add the new columns,
+    # after which the stream's append (no schema evolution) of a Class B row succeeds.
+    import json
+
+    from marineflow.transforms.bronze import metadata as bronze_metadata
+    from marineflow.transforms.silver import metadata as silver_metadata
+
+    part_b = json.dumps({"MessageType": "StaticDataReport", "MetaData": {"MMSI": 338000001, "ShipName": "",
+                         "time_utc": "2026-11-01T10:00:00+00:00"},
+                         "Message": {"StaticDataReport": {"UserID": 338000001, "PartNumber": True,
+                                     "ReportA": {"Name": ""}, "ReportB": {"ShipType": 37, "CallSign": "WDA1"}}}})
+    landing = spark.createDataFrame([(part_b,)], "value string").select(
+        F.from_json("value", bronze_metadata.landing_schema()).alias("d")).select("d.*")
+    accepted, _ = bronze_metadata.to_bronze(landing, "b", "smoke")
+    silver_row = silver_metadata.to_silver(accepted, "s")
+    lake.append(silver_row.drop("event_timestamp", "message_type"), cfg.paths.silver_metadata,
+                silver_metadata.PARTITION_COLS, "smoke-old", 0)
+    run_py("init")
+    lake.append(silver_row, cfg.paths.silver_metadata, silver_metadata.PARTITION_COLS, "smoke-new", 0)
+    rows = lake.read(spark, cfg.paths.silver_metadata).orderBy("_silver_batch_id", "event_timestamp").collect()
+    got = sorted(((r.vessel_type_normalized, r.callsign, r.message_type, r.event_timestamp is None) for r in rows),
+                 key=lambda t: t[2] or "")
+    if got != [("sailing_or_pleasure", "WDA1", None, True),
+               ("sailing_or_pleasure", "WDA1", "StaticDataReport", False)]:
+        fail("unexpected Silver metadata after init: {}".format(got))
+    print("OK: run.py init added the new Silver metadata columns; a Class B part B row then appends")
 
 
 def hot_path(spark):

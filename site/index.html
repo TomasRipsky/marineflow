@@ -227,7 +227,7 @@
 <section id="quality" class="wrap">
   <h2>Quality</h2>
   <div class="counters big">
-    <div><b data-fact="unit_tests">266</b><span>unit tests</span></div>
+    <div><b data-fact="unit_tests">280</b><span>unit tests</span></div>
     <div><b data-fact="smoke_tests">1</b><span>Spark smoke test</span></div>
     <div><b data-fact="dbt_tests">68</b><span>dbt data tests</span></div>
     <div><b>CI</b><span>on every push</span></div>
@@ -258,7 +258,7 @@
   <ul class="limits">
     <li><b>Spark runs in local mode</b>, one container per stream, supervised by Docker. Production would use Dataproc or Kubernetes.</li>
     <li><b>Port zones are 15 bounding boxes.</b> “Outside ports” means outside these 15; a real port catalogue would sharpen loitering, erratic course and the risk score. Ocean regions are boxes too.</li>
-    <li><b>Class A position reports only</b>, and only what aisstream.io's terrestrial receivers hear: far offshore a vessel goes silent for the feed, not for the world.</li>
+    <li><b>Position and static reports only</b> (Class A and Class B), and only what aisstream.io's terrestrial receivers hear: far offshore a vessel goes silent for the feed, not for the world.</li>
     <li><b>The risk score is a heuristic</b> with documented weights, not a model trained on known cases.</li>
     <li><b>The rate charts look like a sawtooth.</b> Bronze writes in 30-second micro-batches, so its output arrives in bursts and a one-minute <code>rate()</code> draws them as teeth. The input feed itself is bursty too. It is how the system works, not a measurement error.</li>
     <li><b>aisstream.io is in beta</b>, with no SLA.</li>
