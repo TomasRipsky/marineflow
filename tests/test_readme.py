@@ -93,9 +93,10 @@ class NumbersTest(unittest.TestCase):
     def test_data_tests(self):
         """Data tests (generic and singular, unit tests excluded), counted from the dbt YAML and tests/ folder."""
         generic = 0
-        for path in (DBT_DIR / "models").rglob("*.yml"):
+        for path in [*(DBT_DIR / "models").rglob("*.yml"), *(DBT_DIR / "seeds").rglob("*.yml")]:
             doc = yaml.safe_load(path.read_text()) or {}
-            for node in doc.get("models", []) + [t for s in doc.get("sources", []) for t in s.get("tables", [])]:
+            for node in (doc.get("models", []) + doc.get("seeds", [])
+                         + [t for s in doc.get("sources", []) for t in s.get("tables", [])]):
                 generic += len(node.get("tests", node.get("data_tests", [])) or [])
                 for column in node.get("columns", []) or []:
                     generic += len(column.get("tests", column.get("data_tests", [])) or [])

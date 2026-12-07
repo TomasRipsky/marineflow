@@ -9,10 +9,10 @@ CI only parses it (no credentials).
 | Model | Question | Grain |
 |---|---|---|
 | `vessel_activity_summary` | How far did a vessel travel today, how fast, how long in port, how many gaps? | mmsi, date_day |
-| `port_traffic` | How many vessels, of which types, used each port zone today? | port_name, date_day |
+| `port_traffic` | How many vessels, of which types, used each World Port Index port today? | port_id, date_day |
 | `vessel_dark_events` | When did a vessel go silent for at least `ais_gap_minutes`, and where did it reappear? | one AIS gap |
 | `vessel_speed_anomalies` | Which steps between pings were position jumps, too fast for the vessel type, or sudden speed changes? (`episode_id` groups consecutive steps of one anomaly) | one step |
-| `vessel_loitering` | Which vessels idled in one 0.1 degree cell outside port zones, and for how long? | one session |
+| `vessel_loitering` | Which vessels idled in one 0.1 degree cell outside ports, and for how long? | one session |
 | `vessel_erratic_course` | Which vessels made many sharp turns while moving? | mmsi, date_day |
 | `vessel_risk_score` | Which vessels combine the most signals over the last 30 days (0-100)? | mmsi, score_date |
 | `dq_daily_metrics` | Is the data healthy: duplicates, dq flags, unknown flags/types, latency, Bronze vs Silver, rejects? | metric_date |
@@ -25,11 +25,34 @@ Each model's description in its `schema.yml` states the rule exactly.
 models/staging/       views in marineflow_silver: stg_vessel_metadata (latest per MMSI), stg_vessel_positions (deduplicated, unusable dq flags dropped)
 models/intermediate/  incremental tables in marineflow_intermediate:
                         int_ingestion_hours         positions per hour and is_covered (the pipeline was ingesting)
+                        int_position_ports          the nearest World Port Index port within port_radius_km of a position
                         int_vessel_last_ping_daily  each vessel's last ping per day (carries the previous ping across runs)
                         int_position_steps          each ping with the previous one, gap_observed, seconds and distance
 models/marts/         tables in marineflow_gold, contracts enforced
+seeds/                world_port_index (the port catalogue), loaded into marineflow_intermediate
 tests/                singular data tests (Bronze-Silver reconciliation, hourly volume, loitering overlaps)
 ```
+
+## Ports: the World Port Index seed
+
+Every port column of the intermediate and gold layers (`port_id`, `port_name`, `port_country`, `is_in_port_zone`,
+"outside ports" in loitering and erratic course, port traffic, port-to-port dark events) comes from
+`seeds/world_port_index.csv`, not from Silver's 15 port boxes (Silver still writes them; nothing in gold reads them).
+
+- **Source:** the World Port Index (Pub. 150) of the US National Geospatial-Intelligence Agency (NGA),
+  https://msi.nga.mil/Publications/WPI. The file was exported from BigQuery's public copy of it,
+  `bigquery-public-data.geo_international_ports.world_port_index` (3,669 ports, the 2019 edition; msi.nga.mil was
+  under maintenance on 2026-12-07). Columns kept: `index_number` as `port_id`, `port_name` (title case), `country`
+  (ISO alpha-2) as `port_country`, `port_latitude`, `port_longitude` (6 decimals), `harbor_size`.
+- **Licence:** a work of the US government, in the public domain (no copyright in the United States).
+- **Refresh:** download `UpdatedPub150.csv` from msi.nga.mil (or rerun the export), keep the same six columns and
+  names, then `dbt seed` and a `--full-refresh` of `int_position_ports` and its dependants.
+- **Matching:** `int_position_ports` gives a position the nearest port within `port_radius_km` (5 km). Ports and
+  positions meet in a 0.1 degree grid (a port is copied into every cell its radius touches, wrapping at the
+  antimeridian) before `st_distance`, so there is no cross join. The radius was chosen on 2026-10-02: 5 km catches
+  62% of moored stationary vessels and 4% of cargo/tankers underway above 12 kn; 10 km would catch 76% and 12%.
+- The Airflow DAG runs `dbt seed --select world_port_index` before the intermediate models (a load job, no query
+  cost).
 
 Rules:
 

@@ -57,7 +57,7 @@ models:
       - {name: avg_heading_change, data_type: float64}
       - {name: max_heading_change, data_type: float64}
       - {name: sudden_speed_changes, data_type: int64}
-      - {name: sharp_turns, data_type: int64, description: "Course-over-ground changes above sharp_turn_degrees between consecutive pings that form a measurable step (min_ping_interval_seconds and min_jump_distance_m apart, so GPS course noise between close pings does not count), made at sharp_turn_min_sog_knots or more, outside port zones (the track, not the bow heading, which double-ended ferries flip at each terminal)."}
+      - {name: sharp_turns, data_type: int64, description: "Course-over-ground changes above sharp_turn_degrees between consecutive pings that form a measurable step (min_ping_interval_seconds and min_jump_distance_m apart, so GPS course noise between close pings does not count), made at sharp_turn_min_sog_knots or more, outside ports (no World Port Index port within port_radius_km; the track, not the bow heading, which double-ended ferries flip at each terminal)."}
       - {name: ais_gaps_30min, data_type: int64}
       - {name: ais_gaps, data_type: int64, description: "Silences of at least ais_gap_minutes before a ping of this day."}
       - name: max_ais_gap_minutes
@@ -80,13 +80,19 @@ models:
 
   - name: port_traffic
     description: >
-      Daily traffic per port zone. Grain: (port_name, date_day). Incremental like vessel_activity_summary. A port entry
-      is a ping in the port whose previous ping was outside it or in another port.
+      Daily traffic per World Port Index port (seed world_port_index): the pings within port_radius_km of the port,
+      each assigned to its nearest port (int_position_ports). Grain: (port_id, date_day); port names repeat across
+      countries. Incremental like vessel_activity_summary. A port entry is a ping in the port whose previous ping was
+      outside it or in another port.
     columns:
+      - name: port_id
+        data_type: int64
+        tests: [not_null]
       - name: port_name
         data_type: string
         tests: [not_null]
       - {name: port_country, data_type: string}
+      - {name: harbor_size, data_type: string}
       - name: date_day
         data_type: date
         tests: [not_null]
@@ -117,7 +123,7 @@ models:
       - {name: gold_processed_at, data_type: timestamp}
     tests:
       - dbt_utils.unique_combination_of_columns:
-          combination_of_columns: [port_name, date_day]
+          combination_of_columns: [port_id, date_day]
       - dbt_utils.expression_is_true:
           expression: "cargo_vessels + tanker_vessels + passenger_vessels + fishing_vessels + tug_vessels + special_craft_vessels + sailing_or_pleasure_vessels + high_speed_craft_vessels + other_vessels = unique_vessels"
           name: vessel_type_breakdown_sums_to_unique_vessels
@@ -125,10 +131,10 @@ models:
   - name: vessel_erratic_course
     description: >
       Vessel-days with more than erratic_min_sharp_turns course changes above sharp_turn_degrees made underway
-      (speed_over_ground at least sharp_turn_min_sog_knots) and outside port zones, so harbour manoeuvres of ferries,
-      tugs and pilot boats, and vessels swinging at anchor, do not count. It is a behaviour indicator, not an accusation:
-      ferries and fast craft working outside the 15 modelled port zones (archipelagos, straits) still appear, and
-      only a real port catalogue would separate them.
+      (speed_over_ground at least sharp_turn_min_sog_knots) and outside ports (no World Port Index port within
+      port_radius_km), so harbour manoeuvres of ferries, tugs and pilot boats, and vessels swinging at anchor, do not
+      count. It is a behaviour indicator, not an accusation: ferries and fast craft crossing archipelagos and straits
+      between ports still appear (passenger vessels are most of the remaining rows).
       Grain: (mmsi, date_day). Rebuilt from vessel_activity_summary on every run (small).
     columns:
       - name: alert_id
@@ -301,7 +307,8 @@ models:
   - name: vessel_loitering
     description: >
       Loitering sessions (gaps and islands): consecutive pings of a vessel between loiter_min_sog and loiter_max_sog,
-      outside port zones, not declared at anchor or moored, inside one 0.1 degree cell. A session ends when the vessel
+      outside ports (no World Port Index port within port_radius_km), not declared at anchor or moored, inside one
+      0.1 degree cell. A session ends when the vessel
       leaves the cell or the band, or after a silence of loiter_session_break_minutes; it is kept when it lasts at
       least loiter_min_minutes. Leaving a cell and coming back gives two sessions. loiter_event_id = md5(mmsi,
       window_start); incremental runs rebuild still-open sessions from their start, so sessions never overlap.

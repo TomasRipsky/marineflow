@@ -22,11 +22,11 @@
 |---|---|
 | **Streaming** | 1 Python package (`processing/marineflow`), 5 streams (Bronze x2, Silver x2, hot alerts), one container each, plus `lake-maintenance`; 6 Kafka topics |
 | **Lake** | Bronze, Silver and two reject tables in Delta Lake on GCS; exactly-once appends; hourly OPTIMIZE, daily VACUUM; read by BigQuery as BigLake tables |
-| **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **68 data tests**, unit tests, enforced contracts |
+| **Batch** | dbt: staging, intermediate and 8 gold models (in `models/marts`), **76 data tests**, unit tests, enforced contracts |
 | **Orchestration** | 1 Airflow DAG, hourly, 11 tasks |
 | **Quality** | **280 unit tests** (real Spark included), 1 Spark smoke test, GitHub Actions CI on every push |
 | **Infrastructure** | Terraform (IAM, GCS, BigQuery and its lake connection), 15 Docker Compose services |
-| **Reference data** | 291 MID codes → 228 flag states (the full ITU table) · 79 AIS ship-type codes → 11 categories · 13 navigation statuses · 15 port zones · 11 ocean boxes → 7 regions |
+| **Reference data** | 291 MID codes → 228 flag states (the full ITU table) · 79 AIS ship-type codes → 11 categories · 13 navigation statuses · 15 port zones (Silver) · 3,669 World Port Index ports (gold) · 11 ocean boxes → 7 regions |
 
 ## Contents
 
@@ -134,11 +134,11 @@ marts (gold)   8 gold models, contracts enforced
 | Model | Question |
 |---|---|
 | `vessel_activity_summary` | How far did a vessel travel today, how fast, how long in port, how many gaps? |
-| `port_traffic` | How many vessels, of which types, used each of the 15 port zones today? |
+| `port_traffic` | How many vessels, of which types, used each port today? Ports are the 3,669 of the NGA World Port Index, a position belongs to the nearest one within 5 km |
 | `vessel_dark_events` | When did a vessel go silent for at least 2 hours, and where did it reappear? Only silences the pipeline fully observed |
 | `vessel_speed_anomalies` | Steps between pings classed as `POSITION_JUMP`, `SOG_GLITCH` (data errors), `SPEED_MISMATCH`, `OVER_TYPE_LIMIT`, `SUDDEN_SPEED_CHANGE` |
-| `vessel_loitering` | Sessions (gaps and islands) of slow movement in one 0.1° cell outside port zones, at least 3 hours |
-| `vessel_erratic_course` | Vessel-days with many COG changes over 45° on measurable steps, underway, outside port zones |
+| `vessel_loitering` | Sessions (gaps and islands) of slow movement in one 0.1° cell outside ports, at least 3 hours |
+| `vessel_erratic_course` | Vessel-days with many COG changes over 45° on measurable steps, underway, outside ports |
 | `vessel_risk_score` | Per vessel and data day, the weighted signals of the trailing 30 days, 0-100 |
 | `dq_daily_metrics` | Duplicates removed, share of each dq flag, unknown flags and types, ingestion latency (streamed Bronze rows only), Bronze vs Silver, rejects |
 
@@ -238,7 +238,7 @@ cd ingestion/ais_producer && python main.py
 |---|---|---|
 | **280 unit tests** (`tests/`) | Transforms on real local Spark (Bronze rejects, Silver enrichment and dq flags, hot alert rules and state), Delta writes and idempotent replays, `run.py`, reference tables against the dbt marts, Terraform tables against the package paths, DAG and Compose wiring, Grafana JSON, `streams.sh`, and the numbers in this README and on the site | Local, CI |
 | **1 Spark smoke test** (`tests/smoke/`) | The package in the project image: every transform, a backfill into Delta, `maintain --once` | Local, in the Spark image |
-| **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **68 data tests** after every hourly run | CI, Airflow |
+| **dbt** | `dbt parse` in CI; unit tests (`--select test_type:unit`); **76 data tests** after every hourly run | CI, Airflow |
 
 ```bash
 pip install -r requirements-dev.txt
@@ -251,7 +251,7 @@ CI (`.github/workflows/ci.yml`) runs on every push: Python 3.8 compatibility of 
 
 ## Known limits
 
-- **Port zones are 15 bounding boxes.** `port_name` is the zone containing a position, not the nearest port; port-to-port gaps and "outside ports" only mean "outside these 15". A real port catalogue would sharpen loitering, erratic course and dark events.
+- **Ports are points.** The gold layer uses the NGA World Port Index (a dbt seed, 2019 edition from BigQuery's public dataset): a position is in the nearest port within 5 km. That radius catches 62% of moored, stationary vessels on 2026-10-02 and 4% of cargo and tankers underway above 12 kn; terminals missing from the index, or anchorages farther out, count as outside ports. Silver still carries its own 15 port boxes, which no gold model reads.
 - **Position and static reports only.** Class A (`PositionReport`, `ShipStaticData`) and Class B (`StandardClassBPositionReport`, `ExtendedClassBPositionReport`, `StaticDataReport`) are ingested; base stations, aids to navigation, safety messages and the other AIS types are not.
 - **Coverage is what aisstream.io's terrestrial receivers hear.** A vessel far offshore goes silent for the feed, not necessarily for the world; the coverage model only removes gaps caused by our own outages.
 - **The risk score is a documented heuristic.** Weights are a dbt var (gap by severity 5-15, port change +8, speed mismatch 15, over type limit 5, sudden speed change 2, loitering 3), capped at 100. Speed anomalies count once per episode (consecutive anomalous steps of one type), and the speed limit per vessel category is a dbt var calibrated on the data (`vessel_type_speed_limits`). On 2026-10-02 the top score is 87 and none reaches the cap (before episodes and calibrated limits, 21 vessels tied at 100). It is a lead to check, not a verdict.

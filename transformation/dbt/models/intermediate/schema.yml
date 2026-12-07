@@ -22,6 +22,27 @@ models:
           config:
             where: "event_date >= date_sub(current_date(), interval 1 day)"
 
+  - name: int_position_ports
+    description: >
+      The nearest World Port Index port (seed world_port_index) within port_radius_km of each staged position; a
+      position farther than that from every port has no row. Ports and positions are matched through a 0.1 degree grid
+      (each port copied into the cells its radius touches) before the geodesic distance is computed, so there is no
+      cross join. int_position_steps and int_vessel_last_ping_daily take their port columns from here, not from
+      Silver's 15 port boxes. Incremental insert_overwrite of whole days, like int_position_steps.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [mmsi, event_timestamp]
+          config:
+            where: "event_date >= date_sub(current_date(), interval 1 day)"
+    columns:
+      - name: distance_to_port_km
+        tests:
+          - dbt_utils.expression_is_true:
+              expression: "<= {{ var('port_radius_km') }}"
+              name: port_distance_within_radius
+              config:
+                where: "event_date >= date_sub(current_date(), interval 1 day)"
+
   - name: int_position_steps
     description: >
       Every staged position with the vessel's previous ping, the seconds and geodesic metres since it, the SOG and
@@ -31,7 +52,9 @@ models:
       step faster than position_jump_knots is a position jump. A previous ping older than prev_ping_lookback_days is
       ignored. gap_observed is false when a silence of ais_gap_minutes or more spans an hour the pipeline did not
       cover (int_ingestion_hours): our outage, not the vessel's. Incremental insert_overwrite of whole days
-      (the latest day minus incremental_reprocess_days); shared by every detector and daily mart.
+      (the latest day minus incremental_reprocess_days); shared by every detector and daily mart. port_id, port_name,
+      port_country, harbor_size, distance_to_port_km and is_in_port_zone come from int_position_ports (the World Port
+      Index), not from Silver.
     columns:
       - name: position_id
         tests:

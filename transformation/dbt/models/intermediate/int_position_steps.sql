@@ -7,31 +7,42 @@
 
 {% set first_date = incremental_cutoff_date('event_date') %}
 
+-- Port columns come from the World Port Index (int_position_ports), not from Silver's 15 port boxes.
 with positions as (
     select
-        mmsi,
-        vessel_name,
-        flag_country,
-        vessel_type_normalized,
-        latitude,
-        longitude,
-        ocean_region,
-        port_name,
-        port_country,
-        is_in_port_zone,
-        speed_over_ground,
-        course_over_ground,
-        heading,
-        navigational_status,
-        destination_clean,
-        dq_flags,
-        event_timestamp,
-        partition_date as event_date,
-        _source_system,
-        _pipeline_version
-    from {{ ref('stg_vessel_positions') }}
+        s.mmsi,
+        s.vessel_name,
+        s.flag_country,
+        s.vessel_type_normalized,
+        s.latitude,
+        s.longitude,
+        s.ocean_region,
+        pp.port_id,
+        pp.port_name,
+        pp.port_country,
+        pp.harbor_size,
+        pp.distance_to_port_km,
+        pp.port_id is not null as is_in_port_zone,
+        s.speed_over_ground,
+        s.course_over_ground,
+        s.heading,
+        s.navigational_status,
+        s.destination_clean,
+        s.dq_flags,
+        s.event_timestamp,
+        s.partition_date as event_date,
+        s._source_system,
+        s._pipeline_version
+    from {{ ref('stg_vessel_positions') }} s
+    left join (
+        select mmsi, event_timestamp, port_id, port_name, port_country, harbor_size, distance_to_port_km
+        from {{ ref('int_position_ports') }}
+        {% if is_incremental() %}
+        where event_date >= {{ first_date }}
+        {% endif %}
+    ) pp using (mmsi, event_timestamp)
     {% if is_incremental() %}
-    where partition_date >= {{ first_date }}
+    where s.partition_date >= {{ first_date }}
     {% endif %}
 ),
 

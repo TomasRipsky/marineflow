@@ -1,0 +1,21 @@
+version: 2
+
+seeds:
+  - name: world_port_index
+    description: >
+      Ports of the NGA World Port Index (Pub. 150), trimmed to the columns the models use. Public domain (US
+      government work). Source and refresh steps: transformation/dbt/README.md.
+    columns:
+      - name: port_id
+        description: WPI index number.
+        tests: [not_null, unique]
+      - name: port_name
+        tests: [not_null]
+      - name: port_country
+        description: ISO 3166-1 alpha-2 code, like Silver's flag_country.
+      - name: latitude
+        tests: [not_null]
+      - name: longitude
+        tests: [not_null]
+      - name: harbor_size
+        description: "WPI harbor size: L (large), M (medium), S (small), V (very small); null for a few ports."
