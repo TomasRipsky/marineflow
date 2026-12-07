@@ -101,3 +101,18 @@ for 367375270, 367389230, 367479990 (11-30) and 367669370 (12-07). Each is the s
 receivers, 0.7 ms apart (e.g. 13:36:03.167205 and 13:36:03.167905, same position to 1e-6 deg). Silver timestamps
 carry milliseconds and `deduplicate()` keeps one row per `(mmsi, event_timestamp)`, so it merges them, as intended.
 `dq_daily_metrics.bronze_silver_diff_pct` (0.002% on 11-30) counts them; no fix needed.
+
+## Backlog: replace aisstream.io before it shuts down (2026-12-31 UTC)
+
+aisstream.io's documentation announces its shutdown on 2026-12-31 (UTC). Candidate: Open Waters
+(https://openwaters.io/ais/), read from the vendor's pages on 2026-12-07, not yet tested:
+- `wss://ais.openwaters.io/v0/stream` is documented as aisstream-compatible (same `subscribe` message and
+  `Message`/`MessageType`/`MetaData` frames); the producer change would be `AIS_WS_URL` + key + bounding box.
+- Free personal token: 2 streams, 50 msg/s, at most ~400 sq deg (about 20x20 deg). Today we subscribe
+  globally at ~95 msg/s, so the project would move to one region; Nordic waters (Kystverket, Digitraffic
+  direct) are its strongest coverage. World-wide is the paid World plan.
+- Licensing: keep each record's `source`, credit every source; aggregated stats are fine, raw positions or
+  tracks must not be redistributed; ODbL share-alike may apply to a published derived database (check
+  `site/assets/data.js`); ask hello@openwaters.io whether a public portfolio counts as personal use.
+- First step: a 10-minute spike on the anonymous `v1` stream over a Baltic box (msg/s, message types), then
+  the owner creates a free token for `v0`.
