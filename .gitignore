@@ -165,3 +165,5 @@ graphify-out/
 CLAUDE.md
 .claude/
 COMANDOS VARIOS.txt
+# dbt seeds are versioned reference data
+!transformation/dbt/seeds/*.csv
