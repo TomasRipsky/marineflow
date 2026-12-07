@@ -29,6 +29,10 @@
       D.silver.first_ts.slice(0, 16) + " to " + D.silver.last_ts.slice(0, 16) + " UTC, " + Math.floor(mins / 60) + " h " + (mins % 60) +
       " min of the feed. Not a 24-hour run.";
   })();
+  if (D.total) {
+    $("snapshot-note").textContent += " Across every run so far: " + fmt(D.total.positions) + " positions from " +
+      fmt(D.total.vessels) + " vessels, " + fmt(D.total.hours) + " hours of feed over " + fmt(D.total.days) + " days.";
+  }
   $("footer-note").textContent = "Data snapshot: " + D.generated_at;
 
   /* heat map --------------------------------------------------------- */

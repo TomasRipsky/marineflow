@@ -48,7 +48,12 @@ daily as (
         round(avg(if(speed_over_ground > 0.5, speed_over_ground, null)), 2) as avg_underway_speed_knots,
         countif(speed_over_ground < 0.5)                                   as positions_stationary,
 
-        round(coalesce(sum(if(is_position_jump, 0, distance_m)), 0) / 1000.0, 2) as estimated_distance_km,
+        -- not distance sailed on this day: a step over a silence the pipeline did not see (gap_observed false: our
+        -- own outage, or the previous ping from an earlier run; 2.0M km on 2026-12-07), and any step faster than
+        -- position_jump_knots, also the ones too short to be flagged as jumps (pings under min_ping_interval_seconds)
+        round(coalesce(sum(if(is_position_jump or not gap_observed
+                              or coalesce(calculated_speed_knots, 0) > {{ var('position_jump_knots') }}, 0, distance_m)), 0)
+              / 1000.0, 2)                                                 as estimated_distance_km,
         countif(is_position_jump)                                          as position_jumps,
 
         round(avg(speed_change_knots), 3)                                  as avg_speed_change_knots,

@@ -1,5 +1,23 @@
 unit_tests:
 
+  - name: activity_distance_skips_jumps_and_unobserved_silences
+    description: "Distance counts observed steps only: a position jump, a too-fast short step and a step from a ping before our own outage add nothing."
+    model: vessel_activity_summary
+    overrides:
+      macros:
+        is_incremental: false
+    given:
+      - input: ref('int_position_steps')
+        rows:
+          - {mmsi: "211000001", event_date: 2026-12-07, event_timestamp: "2026-12-07 18:00:00", distance_m: 1500000.0, is_position_jump: false, gap_observed: false}
+          - {mmsi: "211000001", event_date: 2026-12-07, event_timestamp: "2026-12-07 18:10:00", distance_m: 3000.0, is_position_jump: false, gap_observed: true}
+          - {mmsi: "211000001", event_date: 2026-12-07, event_timestamp: "2026-12-07 18:11:00", distance_m: 900000.0, is_position_jump: true, gap_observed: true}
+          - {mmsi: "211000001", event_date: 2026-12-07, event_timestamp: "2026-12-07 18:20:00", distance_m: 2000.0, is_position_jump: false, gap_observed: true}
+          - {mmsi: "211000001", event_date: 2026-12-07, event_timestamp: "2026-12-07 18:20:05", distance_m: 40000.0, is_position_jump: false, gap_observed: true, calculated_speed_knots: 15550.0}
+    expect:
+      rows:
+        - {mmsi: "211000001", date_day: 2026-12-07, estimated_distance_km: 5.0, position_jumps: 1}
+
   - name: dark_events_detect_gaps_at_the_threshold
     description: "A silence of exactly ais_gap_minutes opens a gap, one second less does not; long far gaps are CRITICAL."
     model: vessel_dark_events

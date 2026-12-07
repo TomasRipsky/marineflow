@@ -3,8 +3,8 @@
     python3 site/tools/refresh_data.py            # needs the `bq` CLI and gcloud credentials
     python3 site/tools/refresh_data.py --project my-project --date 2026-10-02
 
-The snapshot is one data day (by default the Silver day with the most positions): every query filters on it, so
-the counts agree with each other.
+The snapshot is one data day (by default the newest Silver day): every query filters on it, so the counts agree
+with each other. One extra query, `total`, counts every day for a single line on the page.
 
 Every number on the site's "results" sections comes from here, so each one can be traced to a query below.
 Vessels are shown without names and with the MMSI masked (first six digits only): the site shows what the
@@ -49,12 +49,12 @@ def mask(mmsi):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", default="marineflow-489815")
-    parser.add_argument("--date", help="data day to show (YYYY-MM-DD); default: the Silver day with most positions")
+    parser.add_argument("--date", help="data day to show (YYYY-MM-DD); default: the newest Silver day")
     args = parser.parse_args()
     run = make_runner(args.project)
     table = f"`{args.project}.marineflow_silver.vessel_positions_clean`"
     gold = f"`{args.project}.marineflow_gold"
-    day = args.date or run(f"SELECT CAST(partition_date AS STRING) d FROM {table} GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1")[0]["d"]
+    day = args.date or run(f"SELECT CAST(partition_date AS STRING) d FROM {table} GROUP BY 1 ORDER BY 1 DESC LIMIT 1")[0]["d"]
     datetime.date.fromisoformat(day)                     # refuse anything that is not a date before it reaches SQL
     # Silver is read for one day; the subquery keeps the partition filter on every query below
     silver = f"(SELECT * FROM {table} WHERE partition_date = DATE '{day}')"
@@ -66,6 +66,12 @@ def main():
                COUNTIF(is_in_port_zone) in_port,
                CAST(MIN(event_timestamp) AS STRING) first_ts, CAST(MAX(event_timestamp) AS STRING) last_ts
         FROM {silver}"""), "positions", "vessels", "flags", "in_port")[0]
+
+    # Every run so far, for one line under the day's numbers; the days were processed by different pipeline versions
+    data["total"] = num(run(f"""
+        SELECT COUNT(*) positions, COUNT(DISTINCT mmsi) vessels, COUNT(DISTINCT partition_date) days,
+               COUNT(DISTINCT TIMESTAMP_TRUNC(event_timestamp, HOUR)) hours
+        FROM {table} WHERE partition_date >= DATE '1970-01-01'"""), "positions", "vessels", "days", "hours")[0]
 
     data["gold"] = num(run(f"""
         SELECT COUNT(*) vessel_days, ROUND(SUM(estimated_distance_km)) km, SUM(sharp_turns) sharp_turns,
